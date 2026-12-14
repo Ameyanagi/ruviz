@@ -148,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        os: [ubuntu-latest, macos-15]
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -234,7 +234,7 @@ jobs:
             os: ubuntu-latest
             cache_key: linux
           - name: macOS
-            os: macos-14
+            os: macos-15
             cache_key: macos
           - name: Windows
             os: windows-latest
@@ -1212,7 +1212,7 @@ jobs:
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
           - name: macOS
-            os: macos-14
+            os: macos-15
             target: aarch64-apple-darwin
           - name: Windows
             os: windows-latest
