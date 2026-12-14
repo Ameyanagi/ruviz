@@ -66,6 +66,14 @@ impl FigureConfig {
     ///
     /// `(width_px, height_px)` tuple
     pub fn canvas_size(&self) -> (u32, u32) {
+        (
+            Self::pixel_dimension(in_to_px(self.width, self.dpi)),
+            Self::pixel_dimension(in_to_px(self.height, self.dpi)),
+        )
+    }
+
+    /// Use the same rounding for canvas allocation and aspect-ratio fitting.
+    pub(crate) fn pixel_dimension(px: f32) -> u32 {
         // Snap to the nearest integer when the product is within f32
         // representation noise of it: `size_px(900, 420)` stores 4.2 in, which
         // is 419.99997 back at 100 dpi, and plain truncation would ship a
@@ -76,18 +84,12 @@ impl FigureConfig {
         // (1.9999 in at 4 dpi = 7.9996, which fitted-frame DPI computations
         // rely on truncating), or merely near (4.999975 in at 2 dpi =
         // 9.99995, rel 5e-6).
-        fn snap_trunc(px: f32) -> u32 {
-            let snapped = px.round();
-            if (px - snapped).abs() < px.abs().max(1.0) * 1e-6 {
-                snapped as u32
-            } else {
-                px as u32
-            }
+        let snapped = px.round();
+        if (px - snapped).abs() < px.abs().max(1.0) * 1e-6 {
+            snapped as u32
+        } else {
+            px as u32
         }
-        (
-            snap_trunc(in_to_px(self.width, self.dpi)),
-            snap_trunc(in_to_px(self.height, self.dpi)),
-        )
     }
 
     /// Get aspect ratio (width / height)

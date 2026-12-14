@@ -1745,6 +1745,215 @@ fn test_resize_event_updates_size_and_scale_factor_together() {
 }
 
 #[test]
+fn rendering_a_reactive_update_does_not_notify_the_host_again() {
+    let y = Observable::new(vec![0.1, 0.4]);
+    let plot: Plot = Plot::new().line_source(vec![0.0, 1.0], y.clone()).into();
+    let session = plot.prepare_interactive();
+    let target = layered_image_target();
+    session.render_layers_stamped(target).unwrap();
+    let before = session.change_revision();
+    y.set(vec![0.8, 0.3]);
+    let notified = session.change_revision();
+    assert_ne!(before, notified);
+    assert!(session.has_only_reactive_changes_since(before));
+    assert!(session.has_only_reactive_changes_since(notified));
+    let layers = session.render_layers_stamped(target).unwrap();
+    assert_eq!(session.change_revision(), notified);
+    assert!(session.is_render_stamp_current(layers.render_stamp()));
+    session.invalidate();
+    y.set(vec![0.1, 0.9]);
+    assert!(!session.has_only_reactive_changes_since(notified));
+}
+
+#[test]
+fn live_data_reuses_unchanged_overlay_pixels_until_the_transform_changes() {
+    let y = Observable::new(vec![0.1, 0.4]);
+    let plot: Plot = Plot::new()
+        .line_source(vec![0.0, 1.0], y.clone())
+        .xlim(0.0, 1.0)
+        .ylim(0.0, 1.0)
+        .into();
+    let session = plot.prepare_interactive();
+    let target = layered_image_target();
+    session.render_layers_for_display(target).unwrap();
+    y.set(vec![0.8, 0.3]);
+    let plain = session.render_layers_for_display(target).unwrap();
+    assert!(plain.layer_state.base_dirty);
+    assert!(!plain.layer_state.overlay_dirty);
+    session.add_annotation(Annotation::vline(0.25)).unwrap();
+    let annotated = session.render_layers_for_display(target).unwrap();
+    let overlay = annotated.overlay.unwrap();
+    y.set(vec![0.7, 0.2]);
+    let updated = session.render_layers_for_display(target).unwrap();
+    assert!(updated.layer_state.base_dirty);
+    assert!(!updated.layer_state.overlay_dirty);
+    assert!(overlay.same_buffer_as(&updated.overlay.unwrap()));
+    session.apply_input(PlotInputEvent::Zoom {
+        factor: 1.5,
+        center_px: ViewportPoint::new(160.0, 120.0),
+    });
+    let zoomed = session.render_layers_for_display(target).unwrap();
+    assert!(zoomed.layer_state.overlay_dirty);
+    assert!(!overlay.same_buffer_as(&zoomed.overlay.unwrap()));
+}
+
+#[test]
+fn superseded_bounds_scan_preserves_a_newer_view_restore() {
+    let plot: Plot = Plot::new().line(&[0.0, 1.0], &[0.0, 1.0]).into();
+    let session = plot.prepare_interactive();
+    let target = layered_image_target();
+    let (entered, release) =
+        install_render_test_hook(&session, RenderTestPoint::BeforeBoundsUpdate);
+    let worker = session.clone();
+    let render = std::thread::spawn(move || worker.render_layers_for_display(target));
+    entered.wait();
+    let wanted = ViewportRect::from_points(
+        ViewportPoint::new(0.25, 0.25),
+        ViewportPoint::new(0.75, 0.75),
+    );
+    let accepted = session.defer_visible_bounds_restore(wanted);
+    release.wait();
+    assert!(accepted);
+    assert!(render.join().unwrap().unwrap_err().is_render_superseded());
+    assert!(
+        lock_recover(&session.inner.state)
+            .pending_visible_restore
+            .is_some()
+    );
+    session.render_layers_for_display(target).unwrap();
+    assert_eq!(session.view_bounds_snapshot().visible_bounds, wanted);
+}
+
+#[test]
+fn display_render_preserves_newer_data_without_weakening_strict_snapshots() {
+    for point in [
+        RenderTestPoint::BeforeBasePublication,
+        RenderTestPoint::BeforeFinalCommit,
+    ] {
+        for display in [false, true] {
+            let y = Observable::new(vec![0.0, 1.0]);
+            let plot: Plot = Plot::new()
+                .line_source(vec![0.0, 1.0], y.clone())
+                .xlim(0.0, 1.0)
+                .ylim(0.0, 1.0)
+                .into();
+            let session = plot.prepare_interactive();
+            let target = layered_image_target();
+            let (entered, release) = install_render_test_hook(&session, point);
+            let worker = session.clone();
+            let render = std::thread::spawn(move || {
+                if display {
+                    worker.render_layers_for_display(target)
+                } else {
+                    worker.render_layers_stamped(target)
+                }
+            });
+            entered.wait();
+            y.set(vec![1.0, 0.0]);
+            release.wait();
+            let result = render.join().unwrap();
+            assert!(session.dirty_domains().data);
+            assert!(session.dirty_domains().overlay);
+            if !display {
+                assert!(result.unwrap_err().is_render_superseded());
+                continue;
+            }
+
+            let earlier = result.unwrap();
+            let stamp = earlier.render_stamp();
+            assert!(session.can_present_render_stamp(stamp));
+            assert!(!session.is_render_stamp_current(stamp));
+            assert!(!plot.prepare_interactive().can_present_render_stamp(stamp));
+            let latest = session.render_layers_for_display(target).unwrap();
+            assert!(session.is_render_stamp_current(latest.render_stamp()));
+            assert!(!session.can_present_render_stamp(stamp));
+            assert_ne!(earlier.base.pixels(), latest.base.pixels());
+            assert!(!session.dirty_domains().data);
+            assert!(!session.dirty_domains().overlay);
+            let reference = plot
+                .prepare_interactive()
+                .render_layers_stamped(target)
+                .unwrap();
+            assert_eq!(reference.base.pixels(), latest.base.pixels());
+        }
+    }
+}
+
+#[test]
+fn display_render_only_acknowledges_points_in_its_stream_snapshot() {
+    let stream = StreamingXY::new(16);
+    stream.push_many([(1.0, 0.0), (2.0, 0.5), (3.0, 1.0)]);
+    let plot: Plot = Plot::new()
+        .scatter_streaming(&stream)
+        .xlim(0.0, 8.0)
+        .ylim(-1.0, 2.0)
+        .into();
+    let target = layered_image_target();
+    let session = plot.prepare_interactive();
+    let (entered, release) = install_render_test_hook(&session, RenderTestPoint::BeforeFinalCommit);
+    let worker = session.clone();
+    let render = std::thread::spawn(move || worker.render_layers_for_display(target));
+    entered.wait();
+    stream.push(6.0, 0.25);
+    release.wait();
+    let earlier = render.join().unwrap().unwrap();
+    let position = session
+        .data_to_screen(ViewportPoint::new(6.0, 0.25))
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.hit_test(position), HitResult::None);
+    assert!(session.can_present_render_stamp(earlier.render_stamp()));
+    assert!(!session.is_render_stamp_current(earlier.render_stamp()));
+    assert_eq!(
+        stream.render_state(),
+        StreamingRenderState::AppendOnly {
+            visible_appended: 1
+        }
+    );
+
+    let latest = session.render_layers_for_display(target).unwrap();
+    assert!(latest.layer_state.used_incremental_data);
+    assert_eq!(stream.appended_count(), 0);
+    assert!(session.is_render_stamp_current(latest.render_stamp()));
+    assert!(matches!(
+        session.hit_test(position),
+        HitResult::SeriesPoint { point_index: 3, .. }
+    ));
+    assert_ne!(earlier.base.pixels(), latest.base.pixels());
+    let reference = plot
+        .prepare_interactive()
+        .render_layers_stamped(target)
+        .unwrap();
+    assert_eq!(reference.base.image().pixels, latest.base.image().pixels);
+}
+
+#[test]
+fn display_render_rejects_concurrent_view_or_interaction_changes() {
+    for resize in [true, false] {
+        let plot: Plot = Plot::new().line(&[0.0, 1.0], &[0.0, 1.0]).into();
+        let session = plot.prepare_interactive();
+        let target = render_target();
+        let old = session.render_surface_layers_for_display(target).unwrap();
+        let (entered, release) =
+            install_render_test_hook(&session, RenderTestPoint::BeforeFinalCommit);
+        let worker = session.clone();
+        let render = std::thread::spawn(move || worker.render_surface_layers_for_display(target));
+        entered.wait();
+        if resize {
+            session.resize((640, 480), 2.0);
+        } else {
+            session.apply_input(PlotInputEvent::ShowTooltip {
+                position_px: ViewportPoint::new(50.0, 50.0),
+                content: "new overlay".into(),
+            });
+        }
+        release.wait();
+        assert!(render.join().unwrap().unwrap_err().is_render_superseded());
+        assert!(!session.can_present_render_stamp(old.render_stamp()));
+    }
+}
+
+#[test]
 fn test_inflight_dirty_marks_survive_render_clear() {
     let plot: Plot = Plot::new().line(&[0.0, 1.0, 2.0], &[0.0, 1.0, 4.0]).into();
     let session = plot.prepare_interactive();
@@ -1753,12 +1962,12 @@ fn test_inflight_dirty_marks_survive_render_clear() {
         .render_to_surface(render_target())
         .expect("initial frame should render");
 
-    session.mark_dirty(DirtyDomain::Data);
-    let (_, _, render_epoch) = session.render_snapshot();
+    session.record_mutation(&[DirtyDomain::Data]);
+    let (_, _, render_epoch) = session.render_snapshot(FrameOutput::Layers);
     let generation = session
         .displayed_frame_generation()
         .expect("initial frame should have a generation");
-    session.mark_dirty(DirtyDomain::Overlay);
+    session.record_mutation(&[DirtyDomain::Overlay]);
     assert!(
         session
             .commit_frame_if_current(render_epoch, generation)
@@ -2212,6 +2421,29 @@ fn test_change_subscription_unifies_mutations_and_runs_callbacks_outside_locks()
         count_after_drop,
         "dropping the subscription must unregister its callback"
     );
+}
+
+#[test]
+fn frame_stats_do_not_guess_the_display_refresh_rate() {
+    let plot: Plot = Plot::new().line(&[0.0, 1.0], &[0.0, 1.0]).into();
+    let session = plot.prepare_interactive();
+    assert_eq!(session.stats().target_fps, None);
+    for (pacing, target) in [
+        (FramePacing::Display, None),
+        (FramePacing::FixedHz(144), Some(144.0)),
+        (FramePacing::FixedHz(0), None),
+        (FramePacing::Manual, None),
+    ] {
+        session.set_frame_pacing(pacing);
+        let layers = session
+            .render_layers_stamped(ImageTarget {
+                size_px: (320, 180),
+                scale_factor: 1.0,
+                time_seconds: 0.0,
+            })
+            .unwrap();
+        assert_eq!(layers.stats.target_fps, target);
+    }
 }
 
 #[test]
