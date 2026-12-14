@@ -1,5 +1,7 @@
 # Benchmark Harnesses
 
+- [`gui/`](gui/README.md) measures native GPUI, Iced and egui draw cadence,
+  fresh plot images and the windowless core using the same workload.
 - `interactive/` measures retained interactive-session behavior across Rust and
   browser runtimes.
 - `plotting/` compares plotting workloads across Python, Rust, wasm, and Rust

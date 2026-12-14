@@ -56,3 +56,8 @@ required-features = ["3d"]
 name = "molecular_spheres"
 path = "examples/molecular_spheres.rs"
 required-features = ["3d"]
+
+[[bench]]
+name = "gpui_frame_pacing"
+path = "../../tools/benchmarks/gui/gpui.rs"
+harness = false

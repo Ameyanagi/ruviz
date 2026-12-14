@@ -4,6 +4,53 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The GPUI, Iced and egui 2D adapters expose `displayed_frame_info()` for
+  reading the installed base generation, physical dimensions and render
+  statistics. The [native benchmark](tools/benchmarks/gui/README.md)
+  measures new base images and cached repaints separately.
+- Iced's opt-in `UploadMode::OnRedraw` transfers rendered images during
+  widget updates. This can reduce latency for live plots at the cost of
+  waiting for uploads on the UI thread. Background uploads remain the default.
+- Interactive sessions now provide `render_layers_for_display`,
+  `render_surface_layers_for_display`, `can_present_render_stamp` and
+  `has_only_reactive_changes_since`. Adapters can check active requests
+  with `LatestRequestScheduler::is_in_flight`.
+
+### Changed
+
+- Migrated the GPUI adapter and examples to GPUI 0.3 from crates.io. GPUI
+  requires Rust 1.100. The development toolchain is now 1.100.1. Core, egui
+  and Iced still support Rust 1.92.
+- Added opt-outs for native integration and core features in the desktop
+  adapters. Iced uploads RGBA images without enabling its full codec set.
+  GPUI uses the host save dialog. Core enables `glam` for 3D and `palette`
+  for animation. Its tests and benchmarks use `image` and `serde_json`
+  as development dependencies.
+- Added image export APIs for retained plots. Iced shares opaque 2D pixels
+  and 3D frame buffers with image handles. egui suspends reactive redraws
+  for clipped plots. GPUI prepares 3D images on its background executor
+  and reuses released macOS surfaces.
+- `FrameStats::target_fps` now defaults to `None`. Display-paced sessions
+  leave it unset because the host controls the refresh rate. Explicit
+  nonzero `FixedHz` targets still report their configured rate.
+- Updated direct dependencies on rfd to 0.18, arboard to 3.7 and pollster
+  to 1.0. Refreshed compatible rendering and image dependencies in the lockfiles.
+
+### Fixed
+
+- Dropping a reactive GPUI plot releases its watcher and session. Wheel zoom
+  no longer scrolls a parent at the same time. Iced skips redundant hover
+  work outside plots, and egui preserves hover during overlay updates.
+- Live data arriving faster than a render can finish no longer prevents
+  completed 2D snapshots from reaching the screen. The adapters keep newer
+  data pending, reuse unchanged overlays, and reject obsolete views.
+  Navigation stays available with matching displayed geometry.
+- Aspect-ratio fitting now preserves integral HiDPI dimensions despite
+  floating-point rounding. Native 3D window support consistently follows
+  the `interactive-gpu` feature.
+
 ## [0.15.2] - 2026-10-24
 
 ### Fixed

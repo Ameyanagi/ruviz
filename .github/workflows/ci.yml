@@ -188,6 +188,9 @@ jobs:
       - name: Test native GUI adapter package verifier
         run: uv run python -m unittest scripts/test_verify_gui_adapter_packages.py
 
+      - name: Check native frame pacing statistics without opening windows
+        run: uv run python -m unittest discover -s tools/benchmarks/gui -p 'test_*.py'
+
       - name: Verify packaged adapters from a fresh consumer
         run: uv run python scripts/verify_gui_adapter_packages.py --mode ci
 

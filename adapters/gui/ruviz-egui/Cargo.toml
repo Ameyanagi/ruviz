@@ -44,3 +44,8 @@ required-features = ["3d"]
 [[example]]
 name = "mixed_dashboard"
 required-features = ["3d"]
+
+[[bench]]
+name = "egui_frame_pacing"
+path = "../../../tools/benchmarks/gui/egui.rs"
+harness = false

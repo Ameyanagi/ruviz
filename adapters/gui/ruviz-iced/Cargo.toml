@@ -70,3 +70,8 @@ required-features = ["3d"]
 [[example]]
 name = "static_dashboard"
 required-features = ["3d"]
+
+[[bench]]
+name = "iced_frame_pacing"
+path = "../../../tools/benchmarks/gui/iced.rs"
+harness = false

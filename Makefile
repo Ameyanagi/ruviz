@@ -3,7 +3,7 @@ SHELL := /bin/bash
 RELEASE_DOCS_BRANCH := docs/release-0.12.0-refresh
 PYTHON_SITE_DIR := ../../generated/python/site
 
-.PHONY: help setup-hooks assert-release-branch clean-generated release-docs release-docs-rust release-docs-python release-docs-web rust-gallery check-rust-gallery build-generated-preview build-generated-preview-rust build-generated-preview-python build-generated-preview-web generated-manifest check-doc-asset-refs check-docs check-repository check-ci-test-coverage fmt clippy clippy-gpui clippy-gui check-web check bench-plotting bench-plotting-smoke bench-rust-features bench-rust-features-smoke
+.PHONY: help setup-hooks assert-release-branch clean-generated release-docs release-docs-rust release-docs-python release-docs-web rust-gallery check-rust-gallery build-generated-preview build-generated-preview-rust build-generated-preview-python build-generated-preview-web generated-manifest check-doc-asset-refs check-docs check-repository check-ci-test-coverage fmt clippy clippy-gpui clippy-gui check-web check bench-gui bench-plotting bench-plotting-smoke bench-rust-features bench-rust-features-smoke
 
 help:
 	@echo "ruviz development and release workflow"
@@ -28,7 +28,7 @@ help:
 	@echo "Validation targets:"
 	@echo "  make fmt                 cargo fmt --all -- --check (all workspaces)"
 	@echo "  make clippy              cargo clippy --all-targets --all-features -- -D warnings"
-	@echo "  make clippy-gpui         Lint the separate adapters/gpui workspace (pulls the zed GPUI checkout)"
+	@echo "  make clippy-gpui         Lint the separate adapters/gpui workspace"
 	@echo "  make clippy-gui          Lint the separate egui, Iced, and Slint workspace"
 	@echo "  make check-web           bun run check:web"
 	@echo "  make check-repository    Validate tracked directory and generated-output boundaries"
@@ -36,6 +36,7 @@ help:
 	@echo "  make check               Run formatting, lint, web, docs, repository, and CI policy checks"
 	@echo ""
 	@echo "Benchmark targets:"
+	@echo "  make bench-gui           Measure plot delivery in native windows (desktop required)"
 	@echo "  make bench-plotting"
 	@echo "  make bench-plotting-smoke"
 	@echo "  make bench-rust-features"
@@ -138,9 +139,6 @@ check-ci-test-coverage:
 
 # `adapters/gpui` is its own workspace (see the root Cargo.toml), so `-p`
 # and `--all` cannot reach it from here and it needs an explicit manifest path.
-# That split is what keeps every other cargo command in this repository from
-# resolving the zed GPUI checkout, so the extra line is the price of it. The
-# `fmt` half is free — `cargo fmt` never resolves dependencies.
 GPUI_MANIFEST := adapters/gpui/Cargo.toml
 GUI_ADAPTERS_MANIFEST := adapters/gui/Cargo.toml
 
@@ -161,10 +159,11 @@ clippy-gui:
 check-web:
 	bun run check:web
 
-# `clippy-gpui` is deliberately not here: it is the one command that resolves
-# the zed GPUI checkout, and making the default local check pay for it would
-# undo the workspace split. CI runs it in its own job.
+# CI lints the GUI workspaces separately.
 check: fmt clippy check-web check-docs check-repository check-ci-test-coverage
+
+bench-gui:
+	uv run python tools/benchmarks/gui/run.py $(GUI_BENCH_ARGS)
 
 bench-plotting:
 	bun install --frozen-lockfile --ignore-scripts
