@@ -353,7 +353,7 @@ jobs:
 
   build-python-wheel-macos-arm:
     name: Build Python wheel (macOS Apple Silicon)
-    runs-on: macos-14
+    runs-on: macos-15
     needs: [check-ci, build-release, build-python-widget-bundle]
     steps:
       - name: Checkout code

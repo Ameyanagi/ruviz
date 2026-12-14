@@ -117,7 +117,7 @@ class WorkflowContractTests(unittest.TestCase):
             "name: Native GUI Adapters",
             "name: Native GUI Behavioral Tests (${{ matrix.platform.name }})",
             "os: ubuntu-latest",
-            "os: macos-14",
+            "os: macos-15",
             "os: windows-latest",
             "cache_key: linux",
             "cache_key: macos",
