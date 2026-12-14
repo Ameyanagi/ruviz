@@ -13,7 +13,13 @@ include = ["src/**", "examples/**", "README.md", "LICENSE-*"]
 all-features = true
 
 [features]
-default = []
+default = ["clipboard", "file-dialog", "parallel", "ndarray-support", "wayland", "x11"]
+clipboard = ["dep:arboard"]
+file-dialog = ["dep:rfd"]
+parallel = ["ruviz/parallel"]
+ndarray-support = ["ruviz/ndarray_support"]
+wayland = ["iced/wayland"]
+x11 = ["iced/x11"]
 "3d" = ["ruviz/3d"]
 gpu = ["ruviz/gpu"]
 "3d-gpu" = ["3d", "gpu"]
@@ -21,19 +27,22 @@ gpu = ["ruviz/gpu"]
 [dependencies]
 iced = { version = "0.14", default-features = false, features = [
     "advanced",
-    "image",
+    # The adapter uploads RGBA buffers; enabling `image` would additionally
+    # compile every decoder in image's default set (AVIF, EXR, TIFF, ...).
+    "image-without-codecs",
     "thread-pool",
-    "wayland",
-    "x11",
 ] }
+# Iced 0.14 only re-exports `image::allocate` with its codec-heavy `image`
+# feature, so use the same runtime API directly for explicit allocations.
+iced_runtime = "0.14"
 futures = "0.3"
 async-channel = "2"
 # Same `bytes` crate `iced_core` re-exports as `iced::advanced::image` pixel
 # storage. Used to hand ruviz pixels to Iced without copying them.
 bytes = "1.9"
-arboard = "3.6.1"
-rfd = "0.15"
-ruviz = { version = "=0.15.2", path = "../../.." }
+arboard = { version = "3.7", optional = true }
+rfd = { version = "0.18", optional = true }
+ruviz = { version = "=0.15.2", path = "../../..", default-features = false }
 
 [dev-dependencies]
 # `default-features = false` drops iced's default renderer set, so `wgpu` and
@@ -42,7 +51,7 @@ ruviz = { version = "=0.15.2", path = "../../.." }
 # CPU for each frame. Applications must enable the same features; see README.md.
 iced = { version = "0.14", default-features = false, features = [
     "advanced",
-    "image",
+    "image-without-codecs",
     "thread-pool",
     "wgpu",
     "crisp",
@@ -50,7 +59,6 @@ iced = { version = "0.14", default-features = false, features = [
     "x11",
     "wayland",
 ] }
-iced_runtime = "0.14"
 
 [[example]]
 name = "dashboard_2d"

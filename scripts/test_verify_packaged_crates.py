@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib.util
 import io
 import re
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -44,9 +46,6 @@ version = "1.2.3"
 GPUI_MANIFEST = f"""[workspace]
 resolver = "2"
 
-[patch.crates-io]
-gpui = {{ git = "{ZED_GIT}", rev = "{ZED_REV}" }}
-
 [package]
 name = "ruviz-gpui"
 version = "1.2.3"
@@ -55,20 +54,17 @@ version = "1.2.3"
 ruviz = {{ version = "1.2.3", path = "../.." }}
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui = "0.2.2"
+gpui = {{ version = "0.3.0", default-features = false }}
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui = "0.2.2"
-libc = ">=0.2, <0.2.190"
+gpui = {{ version = "0.3.0", default-features = false }}
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui = "0.2.2"
+gpui = {{ version = "0.3.0", default-features = false }}
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_macos = {{ git = "{ZED_GIT}", rev = "{ZED_REV}" }}
-
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_platform = {{ git = "{ZED_GIT}", rev = "{ZED_REV}" }}
+[dev-dependencies]
+gpui = {{ version = "0.3.0", default-features = false, features = ["test-support"] }}
+gpui_platform = {{ version = "0.3.0", default-features = false }}
 """
 
 REGISTRY_LOCKFILE = """version = 4
@@ -318,13 +314,11 @@ class RegistrySourceTests(unittest.TestCase):
 
 
 class WorkspaceContractTests(unittest.TestCase):
-    def test_discovers_target_specific_workspace_only_dev_dependencies(self) -> None:
+    def test_repository_uses_registry_gpui_in_its_own_workspace(self) -> None:
         contract = verify_packaged_crates.inspect_workspace(SCRIPT_PATH.parents[1])
 
-        self.assertEqual(
-            contract.workspace_only_dev_dependencies,
-            frozenset({"gpui_macos", "gpui_platform"}),
-        )
+        self.assertEqual(contract.gpui_version, "0.3.0")
+        self.assertEqual(contract.gpui_workspace, SCRIPT_PATH.parents[1] / GPUI_CRATE_DIR)
 
 
 class PackagingModeTests(unittest.TestCase):
@@ -433,10 +427,7 @@ class PackagingModeTests(unittest.TestCase):
     def verify_package_calls(self, mode: str) -> list[object]:
         contract = WorkspaceContract(
             version="1.2.3",
-            gpui_version="0.2.2",
-            gpui_patch_git="https://github.com/zed-industries/zed",
-            gpui_patch_rev="abc123",
-            workspace_only_dev_dependencies=frozenset(),
+            gpui_version="0.3.0",
         )
         ruviz = ExtractedCrate(
             "ruviz", "1.2.3", Path("ruviz.crate"), Path("/tmp/ruviz"), {}, None
@@ -530,10 +521,7 @@ class MetadataSourceTests(unittest.TestCase):
             (directory / "Cargo.toml").touch()
         self.contract = WorkspaceContract(
             version="1.2.3",
-            gpui_version="0.2.2",
-            gpui_patch_git="https://github.com/zed-industries/zed",
-            gpui_patch_rev="abc123",
-            workspace_only_dev_dependencies=frozenset({"gpui_macos", "gpui_platform"}),
+            gpui_version="0.3.0",
         )
         self.ruviz = ExtractedCrate(
             "ruviz", "1.2.3", root / "ruviz.crate", self.ruviz_root, {}, None
@@ -563,7 +551,7 @@ class MetadataSourceTests(unittest.TestCase):
             "consumer": "path+file:///tmp/consumer#ruviz-package-consumer@0.0.0",
             "ruviz-gpui": "path+file:///tmp/ruviz-gpui#1.2.3",
             "ruviz": f"{core_source or 'path+file:///tmp/ruviz'}#ruviz@1.2.3",
-            "gpui": f"{gpui_source}#gpui@0.2.2",
+            "gpui": f"{gpui_source}#gpui@0.3.0",
         }
         return {
             "workspace_root": str(self.consumer),
@@ -591,9 +579,9 @@ class MetadataSourceTests(unittest.TestCase):
                 },
                 {
                     "name": "gpui",
-                    "version": "0.2.2",
+                    "version": "0.3.0",
                     "id": ids["gpui"],
-                    "manifest_path": "/cargo/registry/gpui-0.2.2/Cargo.toml",
+                    "manifest_path": "/cargo/registry/gpui-0.3.0/Cargo.toml",
                     "source": gpui_source,
                 },
             ],
@@ -635,7 +623,7 @@ class MetadataSourceTests(unittest.TestCase):
                             },
                         ],
                     },
-                    {"id": ids["gpui"], "deps": []},
+                    {"id": ids["gpui"], "deps": [], "features": []},
                 ]
             },
         }
@@ -733,7 +721,7 @@ class MetadataSourceTests(unittest.TestCase):
             gpui_source="git+https://github.com/zed-industries/zed?rev=abc123",
         )
 
-        with self.assertRaisesRegex(VerificationError, "GPUI git patch leaked"):
+        with self.assertRaisesRegex(VerificationError, "git dependency leaked"):
             self.validate(metadata, "ci")
 
     def test_gpui_other_registry_is_rejected(self) -> None:
@@ -743,7 +731,7 @@ class MetadataSourceTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(
-            VerificationError, "GPUI must resolve from crates.io"
+            VerificationError, "non-crates.io dependency"
         ):
             self.validate(metadata, "ci")
 
@@ -779,19 +767,74 @@ class MetadataSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(VerificationError, "dev dependency"):
             self.validate(metadata, "ci")
 
-    def test_workspace_only_dev_package_is_rejected(self) -> None:
+    def test_registry_platform_package_is_allowed_as_a_transitive_dependency(self) -> None:
         metadata = self.metadata(mode="ci")
         metadata["packages"].append(
             {
                 "name": "gpui_platform",
-                "version": "0.1.0",
-                "id": "registry+example#gpui_platform@0.1.0",
+                "version": "0.3.0",
+                "id": "registry+example#gpui_platform@0.3.0",
                 "manifest_path": "/cargo/registry/gpui_platform/Cargo.toml",
                 "source": LEGACY_CRATES_IO_SOURCE,
             }
         )
 
-        with self.assertRaisesRegex(VerificationError, "workspace-only dev"):
+        self.validate(metadata, "ci")
+
+    def set_gpui_version(self, metadata: dict, version: str) -> None:
+        gpui = next(
+            package for package in metadata["packages"] if package["name"] == "gpui"
+        )
+        previous_id = gpui["id"]
+        gpui["version"] = version
+        gpui["id"] = f"{gpui['source']}#gpui@{version}"
+        for node in metadata["resolve"]["nodes"]:
+            if node["id"] == previous_id:
+                node["id"] = gpui["id"]
+            for edge in node["deps"]:
+                if edge.get("pkg") == previous_id:
+                    edge["pkg"] = gpui["id"]
+
+    def test_compatible_gpui_patch_releases_are_accepted(self) -> None:
+        for version in ("0.3.1", "0.3.15", "0.3.0+build.1"):
+            with self.subTest(version=version):
+                metadata = self.metadata(mode="ci")
+                self.set_gpui_version(metadata, version)
+                self.validate(metadata, "ci")
+
+    def test_incompatible_or_prerelease_gpui_is_rejected(self) -> None:
+        for version in ("0.2.2", "0.4.0", "1.3.0", "0.3.1-beta.1", "0.3.01"):
+            with self.subTest(version=version):
+                metadata = self.metadata(mode="ci")
+                self.set_gpui_version(metadata, version)
+                with self.assertRaisesRegex(VerificationError, "incompatible"):
+                    self.validate(metadata, "ci")
+
+    def test_multiple_gpui_versions_are_rejected(self) -> None:
+        metadata = self.metadata(mode="ci")
+        duplicate = copy.deepcopy(
+            next(
+                package for package in metadata["packages"]
+                if package["name"] == "gpui"
+            )
+        )
+        duplicate.update(version="0.3.1", id=f"{LEGACY_CRATES_IO_SOURCE}#gpui@0.3.1")
+        metadata["packages"].append(duplicate)
+
+        with self.assertRaisesRegex(VerificationError, "exactly one GPUI"):
+            self.validate(metadata, "ci")
+
+    def test_gpui_test_support_feature_is_rejected_in_consumer(self) -> None:
+        metadata = self.metadata(mode="ci")
+        gpui = next(
+            package for package in metadata["packages"] if package["name"] == "gpui"
+        )
+        node = next(
+            node for node in metadata["resolve"]["nodes"] if node["id"] == gpui["id"]
+        )
+        node["features"] = ["test-support"]
+
+        with self.assertRaisesRegex(VerificationError, "test-support dev feature leaked"):
             self.validate(metadata, "ci")
 
     def test_adapter_must_resolve_the_expected_core_edge(self) -> None:
@@ -854,7 +897,7 @@ class NormalizedDependencyTests(unittest.TestCase):
             None,
         )
 
-    def test_workspace_only_target_dev_dependency_is_rejected(self) -> None:
+    def test_git_target_dev_dependency_is_rejected(self) -> None:
         crate = self.extracted(
             {
                 "target": {
@@ -870,8 +913,15 @@ class NormalizedDependencyTests(unittest.TestCase):
             }
         )
 
-        with self.assertRaisesRegex(VerificationError, "workspace-only dependency"):
+        with self.assertRaisesRegex(VerificationError, "non-crates.io source"):
             verify_packaged_crates.validate_active_dependency_sources(crate)
+
+    def test_registry_platform_dev_dependency_is_allowed(self) -> None:
+        crate = self.extracted(
+            {"dev-dependencies": {"gpui_platform": {"version": "0.3.0"}}}
+        )
+
+        verify_packaged_crates.validate_active_dependency_sources(crate)
 
     def test_path_dependency_is_rejected_in_any_dependency_table(self) -> None:
         crate = self.extracted(
@@ -881,43 +931,88 @@ class NormalizedDependencyTests(unittest.TestCase):
         with self.assertRaisesRegex(VerificationError, "non-crates.io source"):
             verify_packaged_crates.validate_active_dependency_sources(crate)
 
+    def test_normalized_alternate_registry_is_rejected(self) -> None:
+        crate = self.extracted(
+            {"dependencies": {"helper": {"version": "1", "registry-index": "https://example.invalid/index"}}}
+        )
 
-class LinuxLibcCompatibilityTests(unittest.TestCase):
-    def manifest(self, dependency: str | dict) -> dict:
-        return {
-            "target": {
-                'cfg(target_os = "linux")': {
-                    "dependencies": {"libc": dependency}
-                }
-            }
+        with self.assertRaisesRegex(VerificationError, "non-crates.io source"):
+            verify_packaged_crates.validate_active_dependency_sources(crate)
+
+
+class GpuiManifestContractTests(unittest.TestCase):
+    def manifest(self) -> dict:
+        return tomllib.loads(GPUI_MANIFEST)
+
+    def test_registry_source_and_normalized_manifests_are_accepted(self) -> None:
+        source = self.manifest()
+        normalized = copy.deepcopy(source)
+        normalized.pop("workspace")
+        normalized["dependencies"]["ruviz"].pop("path")
+        for manifest in (source, normalized):
+            with self.subTest(normalized="workspace" not in manifest):
+                verify_packaged_crates.require_gpui_manifest_contract(manifest)
+
+    def test_each_runtime_target_requires_registry_gpui_with_disabled_defaults(self) -> None:
+        for target in verify_packaged_crates.SUPPORTED_GPUI_TARGETS:
+            for mutation in (
+                {"version": "0.2.2"},
+                {"default-features": True},
+                {"git": ZED_GIT},
+                {"optional": True},
+            ):
+                with self.subTest(target=target, mutation=mutation):
+                    manifest = self.manifest()
+                    manifest["target"][target]["dependencies"]["gpui"].update(mutation)
+                    with self.assertRaises(VerificationError):
+                        verify_packaged_crates.require_gpui_manifest_contract(manifest)
+
+    def test_missing_supported_target_is_rejected(self) -> None:
+        manifest = self.manifest()
+        manifest["target"].pop('cfg(target_os = "windows")')
+        with self.assertRaisesRegex(VerificationError, "Linux, macOS, and Windows"):
+            verify_packaged_crates.require_gpui_manifest_contract(manifest)
+
+    def test_runtime_gpui_must_remain_target_specific(self) -> None:
+        manifest = self.manifest()
+        manifest["dependencies"]["gpui"] = {
+            "version": "0.3.0", "default-features": False
         }
+        with self.assertRaisesRegex(VerificationError, "target-specific"):
+            verify_packaged_crates.require_gpui_manifest_contract(manifest)
 
-    def test_source_and_normalized_dependency_preserve_the_bound(self) -> None:
-        requirement = verify_packaged_crates.LINUX_LIBC_REQUIREMENT
-        for dependency in (requirement, {"version": requirement}):
+    def test_gpui_dev_dependency_requires_test_support(self) -> None:
+        manifest = self.manifest()
+        manifest["dev-dependencies"]["gpui"]["features"] = []
+        with self.assertRaisesRegex(VerificationError, "enable test-support"):
+            verify_packaged_crates.require_gpui_manifest_contract(manifest)
+
+    def test_platform_dev_dependency_requires_matching_registry_version(self) -> None:
+        for dependency in (
+            {"version": "0.2.2"},
+            {"version": "0.3.0", "git": ZED_GIT},
+            None,
+        ):
             with self.subTest(dependency=dependency):
-                verify_packaged_crates.require_linux_libc_compatibility(
-                    self.manifest(dependency)
-                )
+                manifest = self.manifest()
+                manifest["dev-dependencies"]["gpui_platform"] = dependency
+                with self.assertRaisesRegex(VerificationError, "gpui_platform dev dependency"):
+                    verify_packaged_crates.require_gpui_manifest_contract(manifest)
 
-    def test_missing_linux_dependency_is_rejected(self) -> None:
-        with self.assertRaisesRegex(VerificationError, "Linux libc compatibility"):
-            verify_packaged_crates.require_linux_libc_compatibility({})
+    def test_platform_must_remain_a_dev_dependency(self) -> None:
+        manifest = self.manifest()
+        manifest["dependencies"]["gpui_platform"] = {"version": "0.3.0"}
 
-    def test_unbounded_dependency_is_rejected(self) -> None:
-        with self.assertRaisesRegex(VerificationError, "must require version"):
-            verify_packaged_crates.require_linux_libc_compatibility(
-                self.manifest({"version": "0.2"})
-            )
+        with self.assertRaisesRegex(VerificationError, "remain a dev dependency"):
+            verify_packaged_crates.require_gpui_manifest_contract(manifest)
 
-    def test_optional_dependency_does_not_protect_consumers(self) -> None:
-        with self.assertRaisesRegex(VerificationError, "must not be optional"):
-            verify_packaged_crates.require_linux_libc_compatibility(
-                self.manifest({
-                    "version": verify_packaged_crates.LINUX_LIBC_REQUIREMENT,
-                    "optional": True,
-                })
-            )
+    def test_legacy_libc_compatibility_dependency_is_rejected(self) -> None:
+        manifest = self.manifest()
+        manifest["target"]['cfg(target_os = "linux")']["dependencies"]["libc"] = (
+            ">=0.2, <0.2.190"
+        )
+        with self.assertRaisesRegex(VerificationError, "legacy direct libc"):
+            verify_packaged_crates.require_gpui_manifest_contract(manifest)
 
 
 class RegistryRetryTests(unittest.TestCase):
@@ -1094,14 +1189,7 @@ class WorkflowIntegrationTests(unittest.TestCase):
 
 
 class WorkspaceSplitTests(unittest.TestCase):
-    """The GPUI adapter must stay a workspace of its own.
-
-    `[patch.crates-io]` is workspace-scoped and `default-members` does not
-    exempt it, so re-adding `adapters/gpui` to the root `members` would put
-    the zed monorepo checkout back into the resolve graph of every cargo command
-    in the repository. These are the checks that make that a failure instead of
-    a silent 38-`git+`-entry lockfile.
-    """
+    """The registry GPUI adapter must keep its platform graph isolated."""
 
     def workspace(
         self,
@@ -1110,11 +1198,13 @@ class WorkspaceSplitTests(unittest.TestCase):
         root: str = ROOT_MANIFEST,
         gpui: str = GPUI_MANIFEST,
         lockfile: str = REGISTRY_LOCKFILE,
+        gpui_lockfile: str = REGISTRY_LOCKFILE,
     ) -> Path:
         (directory / GPUI_CRATE_DIR).mkdir(parents=True)
         (directory / "Cargo.toml").write_text(root, encoding="utf-8")
         (directory / "Cargo.lock").write_text(lockfile, encoding="utf-8")
         (directory / GPUI_CRATE_DIR / "Cargo.toml").write_text(gpui, encoding="utf-8")
+        (directory / GPUI_CRATE_DIR / "Cargo.lock").write_text(gpui_lockfile, encoding="utf-8")
         return directory
 
     def inspect(self, **kwargs: str):
@@ -1126,14 +1216,8 @@ class WorkspaceSplitTests(unittest.TestCase):
         contract = self.inspect()
 
         self.assertEqual(contract.version, "1.2.3")
-        self.assertEqual(contract.gpui_version, "0.2.2")
-        self.assertEqual(contract.gpui_patch_git, ZED_GIT)
-        self.assertEqual(contract.gpui_patch_rev, ZED_REV)
+        self.assertEqual(contract.gpui_version, "0.3.0")
         self.assertEqual(contract.gpui_workspace.parts[-2:], ("adapters", "gpui"))
-        self.assertEqual(
-            contract.workspace_only_dev_dependencies,
-            frozenset({"gpui_macos", "gpui_platform"}),
-        )
 
     def test_gpui_adapter_may_not_be_a_root_member(self) -> None:
         root = ROOT_MANIFEST.replace(
@@ -1164,32 +1248,40 @@ class WorkspaceSplitTests(unittest.TestCase):
         with self.assertRaisesRegex(VerificationError, "own `\\[workspace\\]` table"):
             self.inspect(gpui=gpui)
 
-    def test_gpui_patch_must_live_in_the_adapter_manifest(self) -> None:
-        gpui = GPUI_MANIFEST.replace(
-            f'[patch.crates-io]\ngpui = {{ git = "{ZED_GIT}", rev = "{ZED_REV}" }}\n',
-            "",
+    def test_gpui_adapter_may_not_declare_a_patch_table(self) -> None:
+        gpui = GPUI_MANIFEST + (
+            f'\n[patch.crates-io]\ngpui = {{ git = "{ZED_GIT}", rev = "{ZED_REV}" }}\n'
         )
 
-        with self.assertRaisesRegex(VerificationError, "pinned git patch"):
+        with self.assertRaisesRegex(VerificationError, "no `\\[patch\\]` table"):
             self.inspect(gpui=gpui)
 
-    def test_git_dependency_revision_must_match_the_patch(self) -> None:
+    def test_git_dev_dependency_is_rejected(self) -> None:
         gpui = GPUI_MANIFEST.replace(
-            f'gpui_platform = {{ git = "{ZED_GIT}", rev = "{ZED_REV}" }}',
-            f'gpui_platform = {{ git = "{ZED_GIT}", rev = "{"b" * 40}" }}',
+            'gpui_platform = { version = "0.3.0", default-features = false }',
+            f'gpui_platform = {{ version = "0.3.0", git = "{ZED_GIT}", rev = "{ZED_REV}" }}',
         )
 
         with self.assertRaisesRegex(VerificationError, "gpui_platform"):
             self.inspect(gpui=gpui)
 
-    def test_git_dependency_repository_must_match_the_patch(self) -> None:
-        gpui = GPUI_MANIFEST.replace(
-            f'gpui_macos = {{ git = "{ZED_GIT}", rev = "{ZED_REV}" }}',
-            f'gpui_macos = {{ git = "https://example.invalid/fork", rev = "{ZED_REV}" }}',
+    def test_git_build_dependency_is_rejected(self) -> None:
+        gpui = GPUI_MANIFEST + (
+            '\n[build-dependencies]\n'
+            'helper = { git = "https://example.invalid/helper", rev = "abc123" }\n'
         )
 
-        with self.assertRaisesRegex(VerificationError, "gpui_macos"):
+        with self.assertRaisesRegex(VerificationError, "helper.*must resolve from crates.io"):
             self.inspect(gpui=gpui)
+
+    def test_adapter_lockfile_may_not_retain_git_dependencies(self) -> None:
+        lockfile = REGISTRY_LOCKFILE + (
+            '\n[[package]]\nname = "old-helper"\nversion = "0.1.0"\n'
+            f'source = "git+{ZED_GIT}?rev={ZED_REV}#{ZED_REV}"\n'
+        )
+
+        with self.assertRaisesRegex(VerificationError, "non-crates.io dependencies"):
+            self.inspect(gpui_lockfile=lockfile)
 
 
 class RootLockfileTests(unittest.TestCase):
@@ -1207,13 +1299,13 @@ class RootLockfileTests(unittest.TestCase):
             lockfile = Path(temporary) / "Cargo.lock"
             lockfile.write_text(
                 REGISTRY_LOCKFILE
-                + '\n[[package]]\nname = "gpui"\nversion = "0.2.2"\n'
+                + '\n[[package]]\nname = "gpui"\nversion = "0.3.0"\n'
                 f'source = "git+{ZED_GIT}?rev={ZED_REV}#{ZED_REV}"\n',
                 encoding="utf-8",
             )
 
             with self.assertRaisesRegex(
-                VerificationError, "resolves 1 git dependencies"
+                VerificationError, "resolves 1 non-crates.io dependencies"
             ):
                 verify_packaged_crates.require_registry_only_lockfile(lockfile)
 
@@ -1224,15 +1316,26 @@ class RootLockfileTests(unittest.TestCase):
                     Path(temporary) / "Cargo.lock"
                 )
 
+    def test_alternate_registry_source_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            lockfile = Path(temporary) / "Cargo.lock"
+            lockfile.write_text(
+                REGISTRY_LOCKFILE.replace(
+                    LEGACY_CRATES_IO_SOURCE,
+                    "registry+sparse+https://registry.example.invalid/",
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(VerificationError, "non-crates.io dependencies"):
+                verify_packaged_crates.require_registry_only_lockfile(lockfile)
+
 
 class AdapterPackagingWorkspaceTests(unittest.TestCase):
     def test_adapter_is_packaged_from_its_own_workspace(self) -> None:
         contract = verify_packaged_crates.WorkspaceContract(
             version="1.2.3",
-            gpui_version="0.2.2",
-            gpui_patch_git=ZED_GIT,
-            gpui_patch_rev=ZED_REV,
-            workspace_only_dev_dependencies=frozenset(),
+            gpui_version="0.3.0",
             gpui_workspace=Path("/tmp/ruviz-package-workspace") / GPUI_CRATE_DIR,
         )
         ruviz = ExtractedCrate(

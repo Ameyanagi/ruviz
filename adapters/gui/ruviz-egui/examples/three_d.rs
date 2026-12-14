@@ -61,7 +61,10 @@ impl eframe::App for ThreeD {
 fn main() -> eframe::Result {
     eframe::run_native(
         "ruviz egui 3D",
-        eframe::NativeOptions::default(),
+        eframe::NativeOptions {
+            renderer: eframe::Renderer::Glow,
+            ..Default::default()
+        },
         Box::new(|_| Ok(Box::<ThreeD>::default())),
     )
 }

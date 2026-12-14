@@ -8,15 +8,15 @@ use ruviz::core::{
     BackgroundRenderBackend3D, BackgroundRenderJob3D, BackgroundRenderOutcome3D,
     BackgroundRenderer3D, CameraSnapshot3D, CameraView3D, Image, ImageFit, InputEvent3D,
     InteractivePlot3DSession, LatestRequestScheduler, PickHit3D, PlotContextMenuAction,
-    PointerButton3D, RenderedImage3D, RenderedLayer, ScheduledRequestId, TryIntoPlot3DSession,
-    ViewStamp3D, physical_backing_size,
+    PointerButton3D, RenderedImage3D, ScheduledRequestId, TryIntoPlot3DSession, ViewStamp3D,
+    physical_backing_size,
 };
 
 use crate::shared::{
     AdapterError, AdapterErrorKind, PlotSize, RenderWorker, ViewMode, catch_render_panic,
-    claim_scroll_y, copy_image_to_clipboard, fitted_rect, map_point, map_point_clamped,
-    next_widget_id, paint_texture, press_starts_in, spawn_png_save, upload_texture,
-    visible_content_rect,
+    claim_scroll_y, color_image, copy_image_to_clipboard, fitted_rect, map_point,
+    map_point_clamped, next_widget_id, paint_texture, press_starts_in, spawn_png_save,
+    upload_texture, visible_content_rect,
 };
 
 /// Start a feature-gated egui 3D adapter builder.
@@ -76,13 +76,13 @@ where
     P: TryIntoPlot3DSession,
 {
     pub fn build(self) -> ruviz::core::Result<RuvizPlot3D> {
-        RuvizPlot3D::new(
+        Ok(RuvizPlot3D::new(
             self.plot.try_into_plot3d_session()?,
             self.mode,
             self.size,
             self.fit,
             self.id.unwrap_or_else(|| next_widget_id("3d")),
-        )
+        ))
     }
 }
 
@@ -139,7 +139,7 @@ struct RenderRequest3D {
 }
 
 enum RenderResult3D {
-    Frame(RenderedImage3D),
+    Frame(RenderedImage3D, egui::ImageData),
     Error(AdapterError),
 }
 
@@ -167,7 +167,8 @@ pub struct RuvizPlot3D {
     displayed_view: Option<ViewStamp3D>,
     scene_epoch: u64,
     scheduler: LatestRequestScheduler<RenderRequest3D>,
-    worker: RenderWorker<WorkerRequest3D>,
+    discard_pending_render: bool,
+    worker: Option<RenderWorker<WorkerRequest3D>>,
     completion_tx: Sender<RenderCompletion3D>,
     completion_rx: Receiver<RenderCompletion3D>,
     save_completion_tx: Sender<Result<(), AdapterError>>,
@@ -188,15 +189,10 @@ impl RuvizPlot3D {
         size: PlotSize,
         fit: ImageFit,
         id: Id,
-    ) -> ruviz::core::Result<Self> {
+    ) -> Self {
         let (completion_tx, completion_rx) = mpsc::channel();
         let (save_completion_tx, save_completion_rx) = mpsc::channel();
-        let worker = spawn_render_worker(completion_tx.clone()).map_err(|error| {
-            ruviz::core::PlottingError::RenderError(format!(
-                "failed to start ruviz-egui 3D render worker: {error}"
-            ))
-        })?;
-        Ok(Self {
+        Self {
             session,
             mode,
             size,
@@ -208,7 +204,8 @@ impl RuvizPlot3D {
             displayed_view: None,
             scene_epoch: 0,
             scheduler: LatestRequestScheduler::default(),
-            worker,
+            discard_pending_render: false,
+            worker: None,
             completion_tx,
             completion_rx,
             save_completion_tx,
@@ -220,7 +217,7 @@ impl RuvizPlot3D {
             last_hover_position: None,
             hovered: None,
             last_error: None,
-        })
+        }
     }
 
     pub fn session(&self) -> &InteractivePlot3DSession {
@@ -229,6 +226,40 @@ impl RuvizPlot3D {
 
     pub fn mode(&self) -> ViewMode {
         self.mode
+    }
+
+    /// Current space reservation in egui logical points.
+    pub fn size(&self) -> PlotSize {
+        self.size
+    }
+
+    /// Change the layout size while retaining the camera and displayed frame.
+    pub fn set_size(&mut self, size: PlotSize) {
+        if self.size != size {
+            self.size = size;
+            self.request_repaint();
+        }
+    }
+
+    /// Current fitting policy for the displayed image.
+    pub fn image_fit(&self) -> ImageFit {
+        self.fit
+    }
+
+    /// Change image fitting without re-rendering the unchanged scene.
+    pub fn set_image_fit(&mut self, fit: ImageFit) {
+        if self.fit != fit {
+            self.fit = fit;
+            self.request_repaint();
+        }
+    }
+
+    /// Share the last displayed frame without scheduling a render.
+    ///
+    /// Returns `None` until a frame has been installed. This supports
+    /// application-owned export UI without the `file-dialog` feature.
+    pub fn export_image(&self) -> Option<Arc<Image>> {
+        self.installed_image.as_ref().map(Arc::clone)
     }
 
     pub fn set_mode(&mut self, mode: ViewMode) {
@@ -285,6 +316,13 @@ impl RuvizPlot3D {
         let sense = plot_sense(self.mode);
         let (_, outer) = ui.allocate_space(size);
         let mut response = ui.interact(outer, self.id, sense);
+        let is_visible = ui.is_rect_visible(outer);
+        if !is_visible {
+            self.discard_pending_render = !self.scheduler.is_idle();
+            if self.discard_pending_render {
+                self.last_requested_view = None;
+            }
+        }
         let mut events = Vec::new();
         self.drain_completions(ui.ctx(), &mut events);
         self.drain_save_completions(&mut events);
@@ -295,9 +333,10 @@ impl RuvizPlot3D {
             f64::from(outer.height()),
             scale_factor,
         );
-        if let Err(error) = self
-            .session
-            .resize(target_size.0, target_size.1, scale_factor)
+        if is_visible
+            && let Err(error) = self
+                .session
+                .resize(target_size.0, target_size.1, scale_factor)
         {
             self.record_error(
                 AdapterError::new(AdapterErrorKind::Interaction, error),
@@ -308,21 +347,50 @@ impl RuvizPlot3D {
         let frame_size = self.image_size.unwrap_or(target_size);
         let content = fitted_rect(outer, frame_size, self.fit, scale_factor);
         let visible_content = visible_content_rect(content, outer);
-        if let Some(texture) = &self.texture {
+        if is_visible && let Some(texture) = &self.texture {
             paint_texture(ui, texture, content, outer);
         }
 
         let mut picked = None;
         let mut hovered = self.hovered;
         let mut camera_changed = false;
-        let frame_is_current = self
-            .displayed_view
-            .is_some_and(|stamp| self.session.is_view_current(stamp));
+        let frame_is_current = is_visible
+            && self
+                .displayed_view
+                .is_some_and(|stamp| self.session.is_view_current(stamp));
         if !frame_is_current && self.hovered.take().is_some() {
             self.last_hover_position = None;
+            hovered = None;
             events.push(Plot3DEvent::Hovered(None));
         }
-        if self.mode == ViewMode::Interactive && self.image_size.is_some() && frame_is_current {
+        if is_visible
+            && !frame_is_current
+            && self.mode == ViewMode::Interactive
+            && self.image_size.is_some()
+            && response
+                .hover_pos()
+                .is_some_and(|position| visible_content.contains(position))
+        {
+            // Wheel deltas only change the camera. Picking and new pointer
+            // gestures still require the displayed camera to be current.
+            let delta_y = claim_scroll_y(ui);
+            let current = self.session.view_stamp();
+            if delta_y != 0.0
+                && self
+                    .displayed_view
+                    .is_some_and(|view| view.same_scene(current) && view.same_target(current))
+            {
+                let mut outcome = InputOutcome3D::default();
+                self.apply_input(InputEvent3D::Wheel { delta_y }, &mut outcome);
+                camera_changed = outcome.camera_changed;
+                events.extend(outcome.events);
+            }
+        }
+        if self.mode == ViewMode::Interactive
+            && is_visible
+            && self.image_size.is_some()
+            && frame_is_current
+        {
             let interaction =
                 self.process_input(ui, &response, content, visible_content, frame_size);
             picked = interaction.picked;
@@ -343,7 +411,7 @@ impl RuvizPlot3D {
                     input.focused,
                 )
             });
-            if !down || !focused {
+            if !is_visible || !down || !focused {
                 self.session.cancel_drag();
                 self.active_button = None;
                 self.last_pointer = None;
@@ -362,15 +430,17 @@ impl RuvizPlot3D {
             events.extend(outcome.events);
         }
 
-        let view = self.session.view_stamp();
-        if self.last_requested_view != Some(view) {
-            self.last_requested_view = Some(view);
-            match self.session.background_render_job() {
-                Ok(job) => self.queue_render(job, ui.ctx().clone()),
-                Err(error) => self.record_error(
-                    AdapterError::new(AdapterErrorKind::Render, error),
-                    &mut events,
-                ),
+        if is_visible {
+            let view = self.session.view_stamp();
+            if self.last_requested_view != Some(view) {
+                self.last_requested_view = Some(view);
+                match self.session.background_render_job() {
+                    Ok(job) => self.queue_render(job, ui.ctx().clone()),
+                    Err(error) => self.record_error(
+                        AdapterError::new(AdapterErrorKind::Render, error),
+                        &mut events,
+                    ),
+                }
             }
         }
 
@@ -420,19 +490,37 @@ impl RuvizPlot3D {
         }
     }
 
-    fn spawn_render(&self, id: ScheduledRequestId, request: RenderRequest3D) {
-        if let Err(error) = self.worker.send(WorkerRequest3D { id, request }) {
-            let work = error.0;
-            let _ = self.completion_tx.send(RenderCompletion3D {
-                id: work.id,
-                scene_epoch: work.request.scene_epoch,
-                result: RenderResult3D::Error(AdapterError::new(
-                    AdapterErrorKind::Render,
-                    "ruviz-egui 3D render worker is unavailable",
-                )),
-            });
-            work.request.repaint.request_repaint();
+    fn spawn_render(&mut self, id: ScheduledRequestId, request: RenderRequest3D) {
+        let work = WorkerRequest3D { id, request };
+        let (work, error) = match self.render_worker() {
+            Ok(worker) => match worker.send(work) {
+                Ok(()) => return,
+                Err(error) => (
+                    error.0,
+                    AdapterError::new(
+                        AdapterErrorKind::Render,
+                        "ruviz-egui 3D render worker is unavailable",
+                    ),
+                ),
+            },
+            Err(error) => (work, AdapterError::new(AdapterErrorKind::Render, error)),
+        };
+        let _ = self.completion_tx.send(RenderCompletion3D {
+            id: work.id,
+            scene_epoch: work.request.scene_epoch,
+            result: RenderResult3D::Error(error),
+        });
+        work.request.repaint.request_repaint();
+    }
+
+    /// Create the persistent worker only when a visible plot needs a frame.
+    fn render_worker(&mut self) -> std::io::Result<&RenderWorker<WorkerRequest3D>> {
+        if self.worker.is_none() {
+            self.worker = Some(spawn_render_worker(self.completion_tx.clone())?);
         }
+        self.worker
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("ruviz-egui 3D render worker was not installed"))
     }
 
     fn drain_completions(&mut self, context: &egui::Context, events: &mut Vec<Plot3DEvent>) {
@@ -459,34 +547,43 @@ impl RuvizPlot3D {
         let Some(state) = self.scheduler.complete(completed.id) else {
             return;
         };
+        let discard = std::mem::take(&mut self.discard_pending_render);
+        if discard {
+            self.last_requested_view = None;
+        }
         if state.install && completed.scene_epoch == self.scene_epoch {
             match completed.result {
-                RenderResult3D::Frame(frame) => match self.session.classify_render(frame) {
-                    BackgroundRenderOutcome3D::Current(frame) => {
-                        self.displayed_view = Some(frame.stamp.view());
-                        self.install_image(context, frame.image);
-                        self.last_error = None;
+                RenderResult3D::Frame(frame, pixels) if !discard => {
+                    match self.session.classify_render(frame) {
+                        BackgroundRenderOutcome3D::Current(frame) => {
+                            self.displayed_view = Some(frame.stamp.view());
+                            self.install_image(context, frame.image, pixels);
+                            self.last_error = None;
+                        }
+                        BackgroundRenderOutcome3D::Superseded { .. } => {}
                     }
-                    BackgroundRenderOutcome3D::Superseded { .. } => {}
-                },
+                }
+                RenderResult3D::Frame(_, _) => {}
                 RenderResult3D::Error(error) => self.record_error(error, events),
             }
         }
         if let Some(next) = state.next {
-            self.spawn_render(next.id(), next.into_request());
+            if discard {
+                let _ = self.scheduler.complete(next.id());
+            } else {
+                self.spawn_render(next.id(), next.into_request());
+            }
         }
     }
 
-    fn install_image(&mut self, context: &egui::Context, image: Image) {
+    fn install_image(&mut self, context: &egui::Context, image: Image, pixels: egui::ImageData) {
         self.image_size = Some((image.width, image.height));
         let image = Arc::new(image);
-        // The 3D renderer already emits straight alpha, so this wraps without
-        // converting; `upload_texture` picks the matching egui constructor.
         upload_texture(
             context,
             &mut self.texture,
             || format!("ruviz-egui-3d-{:?}", self.id),
-            &RenderedLayer::from_straight_image(Arc::clone(&image)),
+            pixels,
         );
         self.installed_image = Some(image);
     }
@@ -726,9 +823,9 @@ impl RuvizPlot3D {
                 self.apply_camera_mutation(outcome, InteractivePlot3DSession::fit_to_content);
             }
             PlotContextMenuAction::SaveImage => {
-                if let Some(image) = &self.installed_image
+                if let Some(image) = self.export_image()
                     && let Err(error) = spawn_png_save(
-                        Arc::clone(image),
+                        move || image,
                         "ruviz-plot-3d.png",
                         self.save_completion_tx.clone(),
                         context.clone(),
@@ -819,8 +916,15 @@ fn spawn_render_worker(
                 // This worker is spawned once per widget, so a panicking render
                 // must be contained: unwinding here would wedge the scheduler's
                 // in-flight slot forever with no way to respawn the lane.
-                let result = match catch_render_panic(|| renderer.render(work.request.job)) {
-                    Ok(Ok(frame)) => RenderResult3D::Frame(frame),
+                let result = match catch_render_panic(|| {
+                    renderer.render(work.request.job).map(|frame| {
+                        // Premultiply the frame on the render worker. Installing it
+                        // only hands egui the finished pixels and retains the RGBA export.
+                        let pixels = color_image(&frame.image).into();
+                        RenderResult3D::Frame(frame, pixels)
+                    })
+                }) {
+                    Ok(Ok(result)) => result,
                     Ok(Err(error)) => {
                         RenderResult3D::Error(AdapterError::new(AdapterErrorKind::Render, error))
                     }
@@ -901,6 +1005,7 @@ fn plot_context_menu_action(
             }
         });
         ui.separator();
+        #[cfg(feature = "file-dialog")]
         select_context_action(
             ui,
             &mut selected,
@@ -966,6 +1071,29 @@ struct InputOutcome3D {
 mod tests {
     use super::*;
 
+    fn scheduled_completion(
+        widget: &mut RuvizPlot3D,
+        context: &egui::Context,
+    ) -> RenderCompletion3D {
+        let job = widget.session.background_render_job().unwrap();
+        let stamp = job.stamp();
+        let scheduled = widget
+            .scheduler
+            .request(RenderRequest3D {
+                job,
+                scene_epoch: widget.scene_epoch,
+                repaint: context.clone(),
+            })
+            .unwrap();
+        let image = Image::new(2, 1, vec![40, 80, 160, 255, 40, 80, 160, 255]);
+        let pixels = color_image(&image).into();
+        RenderCompletion3D {
+            id: scheduled.id(),
+            scene_epoch: widget.scene_epoch,
+            result: RenderResult3D::Frame(RenderedImage3D { image, stamp }, pixels),
+        }
+    }
+
     fn plot() -> impl TryIntoPlot3DSession {
         ruviz::scatter3d(
             &[0.0_f64, 1.0, 2.0],
@@ -991,6 +1119,317 @@ mod tests {
                 .mode(),
             ViewMode::Interactive
         );
+    }
+
+    #[test]
+    fn runtime_layout_changes_keep_the_camera_and_installed_frame() {
+        let mut widget = plot3d_builder(plot()).build().unwrap();
+        let context = egui::Context::default();
+        widget.session.orbit(20.0, 10.0).unwrap();
+        let image = Image::new(2, 1, vec![90, 0, 0, 255, 90, 0, 0, 255]);
+        widget.install_image(&context, image.clone(), color_image(&image).into());
+        let image = widget.export_image().unwrap();
+        let view = widget.session.view_stamp();
+        widget.last_requested_view = Some(view);
+
+        widget.set_size(PlotSize::FixedPixels {
+            width: 80.0,
+            height: 48.0,
+        });
+        widget.set_image_fit(ImageFit::Cover);
+
+        assert_eq!(
+            widget.size(),
+            PlotSize::FixedPixels {
+                width: 80.0,
+                height: 48.0
+            }
+        );
+        assert_eq!(widget.image_fit(), ImageFit::Cover);
+        assert_eq!(widget.session.view_stamp(), view);
+        assert_eq!(widget.last_requested_view, Some(view));
+        assert!(Arc::ptr_eq(&widget.export_image().unwrap(), &image));
+        assert!(widget.worker.is_none());
+    }
+
+    #[test]
+    fn clipped_plots_do_not_start_a_worker_or_schedule_a_frame() {
+        let mut widget = plot3d_builder(plot())
+            .static_view()
+            .fixed_pixels(96.0, 64.0)
+            .build()
+            .unwrap();
+        let context = egui::Context::default();
+        let before = widget.session.view_stamp();
+        assert!(widget.worker.is_none());
+
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_clip_rect(egui::Rect::NOTHING);
+            widget.show(ui);
+        });
+
+        assert!(widget.worker.is_none());
+        assert!(widget.last_requested_view.is_none());
+        assert!(widget.scheduler.is_idle());
+        assert!(widget.export_image().is_none());
+        assert_eq!(widget.session.view_stamp(), before);
+        assert!(widget.repaint_context.is_some());
+
+        // Exercise resumption through the real software worker; GPU readback
+        // remains covered by its deterministic completion fixture below.
+        #[cfg(not(feature = "3d-gpu"))]
+        {
+            let _ = context.run_ui(egui::RawInput::default(), |ui| {
+                widget.show(ui);
+            });
+            assert!(widget.worker.is_some());
+            if widget.texture.is_none() {
+                let completion = widget
+                    .completion_rx
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .unwrap();
+                widget.handle_completion(&context, &mut Vec::new(), completion);
+            }
+            assert_eq!(widget.image_size, Some((96, 64)));
+            assert!(widget.export_image().is_some());
+        }
+    }
+
+    #[test]
+    fn clipped_completions_keep_installed_pixels_and_retire_the_queued_slot() {
+        let mut widget = plot3d_builder(plot())
+            .static_view()
+            .fixed_pixels(96.0, 64.0)
+            .build()
+            .unwrap();
+        let context = egui::Context::default();
+        widget.session.resize(96, 64, 1.0).unwrap();
+        let image = Image::new(2, 1, vec![90, 0, 0, 255, 90, 0, 0, 255]);
+        widget.install_image(&context, image.clone(), color_image(&image).into());
+        let retained = widget.export_image().unwrap();
+        let texture = widget.texture.as_ref().unwrap().id();
+        let _ = context.run_ui(egui::RawInput::default(), |_| {});
+        let completed = scheduled_completion(&mut widget, &context);
+        assert!(
+            widget
+                .scheduler
+                .request(RenderRequest3D {
+                    job: widget.session.background_render_job().unwrap(),
+                    scene_epoch: widget.scene_epoch,
+                    repaint: context.clone(),
+                })
+                .is_none()
+        );
+        widget.completion_tx.send(completed).unwrap();
+
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_clip_rect(egui::Rect::NOTHING);
+            widget.show(ui);
+        });
+
+        assert!(
+            output
+                .textures_delta
+                .set
+                .iter()
+                .all(|(id, _)| *id != texture)
+        );
+        assert!(Arc::ptr_eq(&widget.export_image().unwrap(), &retained));
+        assert!(widget.scheduler.is_idle());
+        assert!(widget.worker.is_none());
+        assert!(widget.last_requested_view.is_none());
+        assert!(!widget.discard_pending_render);
+    }
+
+    #[test]
+    fn clipping_an_idle_clean_plot_keeps_its_view_and_installed_frame() {
+        let mut widget = plot3d_builder(plot())
+            .static_view()
+            .fixed_pixels(96.0, 64.0)
+            .build()
+            .unwrap();
+        let context = egui::Context::default();
+        widget.session.resize(96, 64, 1.0).unwrap();
+        let completed = scheduled_completion(&mut widget, &context);
+        widget.handle_completion(&context, &mut Vec::new(), completed);
+        let view = widget.session.view_stamp();
+        widget.last_requested_view = Some(view);
+        let retained = widget.export_image().unwrap();
+
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_clip_rect(egui::Rect::NOTHING);
+            widget.show(ui);
+        });
+        assert_eq!(widget.last_requested_view, Some(view));
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            widget.show(ui);
+        });
+
+        assert_eq!(widget.last_requested_view, Some(view));
+        assert_eq!(widget.session.view_stamp(), view);
+        assert!(widget.scheduler.is_idle());
+        assert!(widget.worker.is_none());
+        assert!(Arc::ptr_eq(&widget.export_image().unwrap(), &retained));
+    }
+
+    #[test]
+    fn a_completion_after_clipping_resumes_with_the_latest_view() {
+        let mut widget = plot3d_builder(plot())
+            .static_view()
+            .fixed_pixels(96.0, 64.0)
+            .build()
+            .unwrap();
+        let context = egui::Context::default();
+        widget.session.resize(96, 64, 1.0).unwrap();
+        let pending = scheduled_completion(&mut widget, &context);
+        for _ in 0..3 {
+            let _ = context.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_clip_rect(egui::Rect::NOTHING);
+                widget.show(ui);
+            });
+            assert!(!widget.scheduler.is_idle());
+            assert!(widget.worker.is_none());
+        }
+        widget.session.orbit(20.0, 10.0).unwrap();
+        let latest_view = widget.session.view_stamp();
+        let (sent, received) = mpsc::channel();
+        widget.worker = Some(
+            RenderWorker::spawn("ruviz-egui-3d-clipped-resume", move |requests| {
+                while let Ok(work) = requests.recv() {
+                    if sent.send(work).is_err() {
+                        break;
+                    }
+                }
+            })
+            .unwrap(),
+        );
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            widget.show(ui);
+        });
+        assert!(received.try_recv().is_err());
+        widget.completion_tx.send(pending).unwrap();
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            widget.show(ui);
+        });
+        let work = received
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        assert_eq!(work.request.job.stamp().view(), latest_view);
+        let image = Image::new(2, 1, vec![40, 80, 160, 255, 40, 80, 160, 255]);
+        let pixels = color_image(&image).into();
+        let stamp = work.request.job.stamp();
+        widget.handle_completion(
+            &context,
+            &mut Vec::new(),
+            RenderCompletion3D {
+                id: work.id,
+                scene_epoch: work.request.scene_epoch,
+                result: RenderResult3D::Frame(RenderedImage3D { image, stamp }, pixels),
+            },
+        );
+        assert_eq!(widget.displayed_view, Some(latest_view));
+        assert!(widget.scheduler.is_idle());
+        assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn clipping_preserves_valid_worker_errors_and_cancels_active_input() {
+        let mut widget = plot3d_builder(plot())
+            .fixed_pixels(96.0, 64.0)
+            .build()
+            .unwrap();
+        let context = egui::Context::default();
+        widget.session.resize(96, 64, 1.0).unwrap();
+        let content = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96.0, 64.0));
+        widget.begin_pointer_interaction(
+            egui::pos2(30.0, 30.0),
+            content,
+            (96, 64),
+            PointerButton3D::Left,
+            &mut InputOutcome3D::default(),
+        );
+        let mut completed = scheduled_completion(&mut widget, &context);
+        completed.result = RenderResult3D::Error(AdapterError::new(
+            AdapterErrorKind::Render,
+            "finished while clipped",
+        ));
+        widget.completion_tx.send(completed).unwrap();
+        let mut response = None;
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_clip_rect(egui::Rect::NOTHING);
+            response = Some(widget.show(ui));
+        });
+        let response = response.unwrap();
+        assert_eq!(
+            response.error.as_ref().map(AdapterError::message),
+            Some("finished while clipped")
+        );
+        assert!(response.events.contains(&Plot3DEvent::DragCancelled));
+        assert!(widget.active_button.is_none());
+        assert!(widget.last_pointer.is_none());
+        assert!(!widget.session.cancel_drag());
+        assert!(widget.scheduler.is_idle());
+        assert!(widget.worker.is_none());
+    }
+
+    #[test]
+    fn pending_frames_claim_wheel_and_only_zoom_a_matching_scene_and_target() {
+        let mut widget = plot3d_builder(plot())
+            .fixed_pixels(96.0, 64.0)
+            .build()
+            .unwrap();
+        let context = egui::Context::default();
+        widget.image_size = Some((96, 64));
+        assert!(
+            widget
+                .scheduler
+                .request(RenderRequest3D {
+                    job: widget.session.background_render_job().unwrap(),
+                    scene_epoch: widget.scene_epoch,
+                    repaint: context.clone(),
+                })
+                .is_some()
+        );
+        let input = egui::RawInput {
+            events: vec![egui::Event::PointerMoved(egui::pos2(48.0, 32.0))],
+            ..Default::default()
+        };
+        let _ = context.run_ui(input.clone(), |ui| {
+            widget.show(ui);
+        });
+        let before = widget.session.view_stamp();
+
+        let _ = context.run_ui(input.clone(), |ui| {
+            ui.input_mut(|input| input.smooth_scroll_delta = egui::vec2(0.0, 9.0));
+            let response = widget.show(ui);
+            assert!(response.response.hovered());
+            assert_eq!(
+                ui.input(|input| input.smooth_scroll_delta),
+                egui::Vec2::ZERO
+            );
+            assert!(!response.camera_changed);
+            assert!(response.picked.is_none());
+        });
+        assert_eq!(widget.session.view_stamp(), before);
+
+        widget.displayed_view = Some(before);
+        widget.session.orbit(10.0, 5.0).unwrap();
+        let pending = widget.session.view_stamp();
+        let _ = context.run_ui(input.clone(), |ui| {
+            ui.input_mut(|input| input.smooth_scroll_delta = egui::vec2(0.0, 9.0));
+            let response = widget.show(ui);
+            assert!(response.camera_changed);
+            assert!(response.picked.is_none());
+            assert_eq!(ui.input(|input| input.smooth_scroll_delta.y), 0.0);
+        });
+        assert!(!widget.session.view_stamp().same_camera(pending));
+
+        widget.set_mode(ViewMode::Static);
+        let _ = context.run_ui(input, |ui| {
+            ui.input_mut(|input| input.smooth_scroll_delta = egui::vec2(0.0, 9.0));
+            widget.show(ui);
+            assert_eq!(ui.input(|input| input.smooth_scroll_delta.y), 9.0);
+        });
     }
 
     #[test]
@@ -1127,7 +1566,10 @@ mod tests {
             RenderCompletion3D {
                 id,
                 scene_epoch: widget.scene_epoch,
-                result: RenderResult3D::Frame(RenderedImage3D { image, stamp }),
+                result: {
+                    let pixels = color_image(&image).into();
+                    RenderResult3D::Frame(RenderedImage3D { image, stamp }, pixels)
+                },
             },
         );
 
@@ -1289,7 +1731,7 @@ mod tests {
         let context = egui::Context::default();
         let image = Image::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 128]);
 
-        widget.install_image(&context, image.clone());
+        widget.install_image(&context, image.clone(), color_image(&image).into());
 
         let installed = widget.installed_image.as_ref().unwrap();
         let export_handle = Arc::clone(installed);

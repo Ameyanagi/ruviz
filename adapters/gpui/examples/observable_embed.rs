@@ -9,7 +9,7 @@ use ruviz::{
 };
 use ruviz_gpui::{PerformancePreset, RuvizPlot, plot_builder};
 use std::time::Duration;
-use support::{application, exit_on_window_open_failure, sleep};
+use support::{application, open_example_window, sleep};
 
 struct ObservableEmbedDemo {
     plot: gpui::Entity<RuvizPlot>,
@@ -67,16 +67,14 @@ impl Render for ObservableEmbedDemo {
 fn main() {
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
-        exit_on_window_open_failure(
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                |window, cx| cx.new(|cx| ObservableEmbedDemo::new(window, cx)),
-            ),
+        open_example_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| ObservableEmbedDemo::new(window, cx)),
             "observable embed",
         );
-        cx.activate(true);
     });
 }

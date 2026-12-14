@@ -6,7 +6,7 @@ use gpui::{
 use ruviz::{data::StreamingXY, prelude::*};
 use ruviz_gpui::{PerformancePreset, RuvizPlot, plot_builder};
 use std::{env, time::Duration};
-use support::{application, exit_on_window_open_failure, sleep};
+use support::{application, open_example_window, sleep};
 
 struct StreamingEmbedDemo {
     plot: gpui::Entity<RuvizPlot>,
@@ -59,11 +59,11 @@ impl StreamingEmbedDemo {
                         let plot = plot.read(cx);
                         let stats = plot.stats();
                         println!(
-                            "producer_ms={} backend={:?} render_fps={:.1} display_hz_est={:.1} render_avg_ms={:.2} present_avg_ms={:.2}",
+                            "producer_ms={} backend={:?} core_last_ms={:.2} paint_gap_ms={:.2} core_avg_ms={:.2} paint_avg_gap_ms={:.2}",
                             producer_interval_ms,
                             stats.active_backend,
-                            stats.render.current_fps,
-                            stats.presentation.current_fps,
+                            stats.render.last_frame_time.as_secs_f64() * 1000.0,
+                            stats.presentation.last_present_interval.as_secs_f64() * 1000.0,
                             stats.render.average_frame_time.as_secs_f64() * 1000.0,
                             stats.presentation.average_present_interval.as_secs_f64() * 1000.0,
                         );
@@ -93,16 +93,14 @@ impl Render for StreamingEmbedDemo {
 fn main() {
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(960.0), px(640.0)), cx);
-        exit_on_window_open_failure(
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                |window, cx| cx.new(|cx| StreamingEmbedDemo::new(window, cx)),
-            ),
+        open_example_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| StreamingEmbedDemo::new(window, cx)),
             "streaming embed",
         );
-        cx.activate(true);
     });
 }

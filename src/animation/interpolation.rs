@@ -351,6 +351,16 @@ mod tests {
     }
 
     #[test]
+    fn interpolates_srgba_channels_including_alpha() {
+        let start = Srgba::new(1.0, 0.0, 0.5, 0.0);
+        let end = Srgba::new(0.0, 1.0, 0.0, 1.0);
+        assert_eq!(
+            start.interpolate(&end, 0.25),
+            Srgba::new(0.75, 0.25, 0.375, 0.25)
+        );
+    }
+
+    #[test]
     fn test_vec_interpolate() {
         let a = vec![0.0, 0.0];
         let b = vec![10.0, 20.0];

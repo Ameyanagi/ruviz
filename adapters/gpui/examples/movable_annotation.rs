@@ -6,7 +6,7 @@ use gpui::{
 };
 use ruviz::prelude::*;
 use ruviz_gpui::{InteractionOptions, PlotPointerEvent, RuvizPlot, plot_builder};
-use support::{application, exit_on_window_open_failure};
+use support::{application, open_example_window};
 
 struct MovableAnnotationDemo {
     plot: gpui::Entity<RuvizPlot>,
@@ -93,16 +93,14 @@ impl Render for MovableAnnotationDemo {
 fn main() {
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(900.0), px(640.0)), cx);
-        exit_on_window_open_failure(
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                |window, cx| cx.new(|cx| MovableAnnotationDemo::new(window, cx)),
-            ),
+        open_example_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| MovableAnnotationDemo::new(window, cx)),
             "movable annotation",
         );
-        cx.activate(true);
     });
 }

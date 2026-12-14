@@ -6,7 +6,8 @@ Complete guide to setting up ruviz in your Rust project.
 
 ### Rust Installation
 
-ruviz requires **Rust 1.92 or later**. Check your version:
+The core crate requires **Rust 1.92 or later**. The [GPUI 0.3 adapter](../../adapters/gpui/README.md)
+requires **Rust 1.100 or later**. Check your version with
 
 ```bash
 rustc --version

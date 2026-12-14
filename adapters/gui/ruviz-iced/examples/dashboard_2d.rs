@@ -1,7 +1,7 @@
 use iced::widget::{column, container, text};
 use iced::{Element, Length, Subscription, Task};
 use ruviz::prelude::Plot;
-use ruviz_iced::{Message as PlotMessage, PlotState, plot};
+use ruviz_iced::{Message as PlotMessage, PlotState, UploadMode, plot};
 
 struct Dashboard {
     plot: PlotState,
@@ -19,7 +19,10 @@ impl Dashboard {
                 .line(&[0.0, 1.0, 2.0, 3.0, 4.0], &[0.0, 1.0, 4.0, 9.0, 16.0])
                 .title("Interactive Iced plot"),
         )
-        .fill();
+        .fill()
+        // The plot stays on screen, so a redraw can upload a new frame
+        // immediately. Background uploads can be preferable for large images.
+        .upload_mode(UploadMode::OnRedraw);
         let initial = plot.request_render().into_task().map(Message::Plot);
         (
             Self {

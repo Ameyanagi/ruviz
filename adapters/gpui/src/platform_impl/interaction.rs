@@ -181,9 +181,11 @@ impl RuvizPlot {
         else {
             return Ok(());
         };
-        cx.emit(event.clone());
         if let Some(handler) = self.pointer_event_handlers.click.as_ref() {
+            cx.emit(event.clone());
             handler(event);
+        } else {
+            cx.emit(event);
         }
         Ok(())
     }
@@ -210,9 +212,11 @@ impl RuvizPlot {
             return Ok(());
         }
         self.interaction_state.last_hover_event = Some(event.clone());
-        cx.emit(event.clone());
-        if let Some(handler) = self.pointer_event_handlers.hover.clone() {
+        if let Some(handler) = self.pointer_event_handlers.hover.as_ref() {
+            cx.emit(event.clone());
             handler(event);
+        } else {
+            cx.emit(event);
         }
         Ok(())
     }
@@ -229,6 +233,7 @@ impl RuvizPlot {
         self.interaction_state.reset_pointer_state();
     }
 
+    #[cfg(feature = "clipboard")]
     pub(super) fn current_cursor_position_px(&self) -> Option<ViewportPoint> {
         self.interaction_state.last_pointer_px
     }
@@ -262,7 +267,6 @@ impl RuvizPlot {
         &self,
         cursor_position_px: ViewportPoint,
     ) -> Result<Vec<ContextMenuEntry>> {
-        let cursor_available = self.session.screen_to_data(cursor_position_px)?.is_some();
         let mut entries = Vec::new();
 
         let push_entry = |entries: &mut Vec<ContextMenuEntry>,
@@ -333,7 +337,7 @@ impl RuvizPlot {
                 true,
             );
         }
-        if self.options.context_menu.show_copy_image {
+        if cfg!(feature = "clipboard") && self.options.context_menu.show_copy_image {
             push_entry(
                 &mut entries,
                 ContextMenuEntryKind::Builtin(BuiltinContextMenuAction::CopyImage),
@@ -341,15 +345,15 @@ impl RuvizPlot {
                 true,
             );
         }
-        if self.options.context_menu.show_copy_cursor_coordinates {
+        if cfg!(feature = "clipboard") && self.options.context_menu.show_copy_cursor_coordinates {
             push_entry(
                 &mut entries,
                 ContextMenuEntryKind::Builtin(BuiltinContextMenuAction::CopyCursorCoordinates),
                 "Copy Cursor Coordinates",
-                cursor_available,
+                self.session.screen_to_data(cursor_position_px)?.is_some(),
             );
         }
-        if self.options.context_menu.show_copy_visible_bounds {
+        if cfg!(feature = "clipboard") && self.options.context_menu.show_copy_visible_bounds {
             push_entry(
                 &mut entries,
                 ContextMenuEntryKind::Builtin(BuiltinContextMenuAction::CopyVisibleBounds),
@@ -543,21 +547,32 @@ impl RuvizPlot {
             BuiltinContextMenuAction::SetCurrentViewAsHome => self.set_current_view_as_home(cx),
             BuiltinContextMenuAction::GoToHomeView => self.go_to_home_view(cx),
             BuiltinContextMenuAction::SavePng => self.save_png(window, cx),
+            #[cfg(feature = "clipboard")]
             BuiltinContextMenuAction::CopyImage => self.copy_image(window, cx),
+            #[cfg(feature = "clipboard")]
             BuiltinContextMenuAction::CopyCursorCoordinates => trigger_position_px.map_or_else(
                 || self.copy_cursor_coordinates(),
                 |px| self.copy_cursor_coordinates_at(px),
             ),
+            #[cfg(feature = "clipboard")]
             BuiltinContextMenuAction::CopyVisibleBounds => self.copy_visible_bounds(),
+            #[cfg(not(feature = "clipboard"))]
+            BuiltinContextMenuAction::CopyImage
+            | BuiltinContextMenuAction::CopyCursorCoordinates
+            | BuiltinContextMenuAction::CopyVisibleBounds => {
+                let _ = trigger_position_px;
+                unreachable!("clipboard entries are disabled")
+            }
         }
     }
 
     pub(super) fn builtin_shortcut_action_for_keystroke(
         &self,
         event: &KeyDownEvent,
+        cx: &App,
     ) -> Option<BuiltinContextMenuAction> {
         if !self.accepts_user_input()
-            || !event.keystroke.modifiers.secondary()
+            || !event.keystroke.modifiers.secondary(cx)
             || event.keystroke.modifiers.alt
         {
             return None;
@@ -567,7 +582,7 @@ impl RuvizPlot {
             "s" if self.options.context_menu.show_save_png => {
                 Some(BuiltinContextMenuAction::SavePng)
             }
-            "c" if self.options.context_menu.show_copy_image => {
+            "c" if cfg!(feature = "clipboard") && self.options.context_menu.show_copy_image => {
                 Some(BuiltinContextMenuAction::CopyImage)
             }
             _ => None,
@@ -1042,30 +1057,32 @@ impl RuvizPlot {
 
     pub(super) fn handle_scroll_wheel(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         cx: &mut Context<Self>,
-    ) -> Result<()> {
+    ) -> bool {
+        let delta = Self::normalize_scroll_delta(event.delta);
+        if !delta.is_finite() || delta == 0.0 {
+            return false;
+        }
         if !self.options.interaction.zoom || self.interaction_state.context_menu.is_some() {
-            return Ok(());
+            return false;
         }
         if !self.begin_user_input() {
-            return Ok(());
+            return false;
         }
         if !self.pointer_base_generation_is_current(cx) {
-            return Ok(());
+            return false;
         }
 
         let Some(center_px) = self.local_viewport_point(event.position) else {
-            return Ok(());
+            return false;
         };
         self.cancel_primary_click();
-        let factor = (1.0025f64)
-            .powf(-Self::normalize_scroll_delta(event.delta))
-            .clamp(0.25, 4.0);
+        let factor = (1.0025f64).powf(-delta).clamp(0.25, 4.0);
         self.session
             .apply_input(PlotInputEvent::Zoom { factor, center_px });
         cx.notify();
-        Ok(())
+        true
     }
 
     pub(super) fn handle_key_down(
@@ -1077,7 +1094,7 @@ impl RuvizPlot {
         if !self.begin_user_input() {
             return Ok(false);
         }
-        if let Some(action) = self.builtin_shortcut_action_for_keystroke(event) {
+        if let Some(action) = self.builtin_shortcut_action_for_keystroke(event, cx) {
             self.close_context_menu(cx);
             self.execute_builtin_context_menu_action(action, None, window, cx)?;
             return Ok(true);

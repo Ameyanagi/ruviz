@@ -13,19 +13,26 @@ include = ["src/**", "examples/**", "README.md", "LICENSE-*"]
 all-features = true
 
 [features]
-default = []
+default = ["default-fonts", "file-dialog", "ndarray-support", "parallel"]
+# Preserve the existing defaults while allowing hosts to supply their own
+# fonts, export UI, and core feature selection in smaller builds.
+default-fonts = ["egui/default_fonts"]
+file-dialog = ["dep:pollster", "dep:rfd"]
+ndarray-support = ["ruviz/ndarray_support"]
+parallel = ["ruviz/parallel"]
 "3d" = ["ruviz/3d"]
 gpu = ["ruviz/gpu"]
 "3d-gpu" = ["3d", "gpu"]
 
 [dependencies]
-egui = { version = "0.35", default-features = false, features = ["default_fonts"] }
-pollster = "0.4"
-rfd = "0.15"
-ruviz = { version = "=0.15.2", path = "../../.." }
+egui = { version = "0.35", default-features = false }
+pollster = { version = "1.0", optional = true }
+rfd = { version = "0.18", optional = true }
+ruviz = { version = "=0.15.2", path = "../../..", default-features = false }
 
 [dev-dependencies]
-eframe = { version = "0.35", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+# Native pacing probes compare both eframe renderers. Neither is a library dependency.
+eframe = { version = "0.35", default-features = false, features = ["default_fonts", "glow", "wgpu", "wayland", "x11"] }
 
 [[example]]
 name = "dashboard"

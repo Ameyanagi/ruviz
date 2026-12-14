@@ -53,7 +53,10 @@ impl eframe::App for Dashboard {
 fn main() -> eframe::Result {
     eframe::run_native(
         "ruviz egui dashboard",
-        eframe::NativeOptions::default(),
+        eframe::NativeOptions {
+            renderer: eframe::Renderer::Glow,
+            ..Default::default()
+        },
         Box::new(|_| Ok(Box::<Dashboard>::default())),
     )
 }

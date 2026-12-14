@@ -98,12 +98,14 @@ struct MenuEntry {
 /// Framework-native Iced widget presenting a retained 2D plot state.
 pub struct PlotWidget {
     common: CommonWidget,
+    upload: Option<std::sync::Arc<crate::state::RedrawUpload>>,
 }
 
 /// Build a 2D plot widget.
 pub fn plot(state: &PlotState) -> PlotWidget {
     PlotWidget {
         common: CommonWidget::from_2d(state),
+        upload: state.redraw_upload.clone(),
     }
 }
 
@@ -146,13 +148,22 @@ where
         event: &IcedEvent,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
-        _renderer: &Renderer,
+        renderer: &Renderer,
         _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
         self.common
             .update(tree, event, layout, cursor, shell, MessageKind::Widget2D);
+        // Iced routes these messages and rebuilds the view before draw.
+        if matches!(
+            event,
+            IcedEvent::Window(iced::window::Event::RedrawRequested(_))
+        ) && let Some(upload) = self.upload.take()
+            && let Some(message) = upload.allocate(renderer)
+        {
+            shell.publish(message);
+        }
     }
 
     fn draw(
@@ -333,6 +344,7 @@ struct CommonWidget {
     interaction_enabled: bool,
     dimension: PlotDimension,
     input_current: bool,
+    navigation_current: bool,
 }
 
 impl CommonWidget {
@@ -343,23 +355,22 @@ impl CommonWidget {
             fit: state.fit,
             interaction_enabled: state.interaction_enabled,
             dimension: PlotDimension::TwoD,
-            input_current: state
-                .presented_stamp
-                .is_some_and(|stamp| state.session().is_render_stamp_current(stamp)),
+            input_current: state.is_frame_current(),
+            navigation_current: state.is_navigation_current(),
         }
     }
 
     #[cfg(feature = "3d")]
     fn from_3d(state: &Plot3DState) -> Self {
+        let input_current = state.is_frame_current();
         Self {
             presented: state.presented.clone(),
             sizing: state.sizing,
             fit: state.fit,
             interaction_enabled: state.interaction_enabled,
             dimension: PlotDimension::ThreeD,
-            input_current: state
-                .presented_view
-                .is_some_and(|stamp| state.session().is_view_current(stamp)),
+            input_current,
+            navigation_current: input_current,
         }
     }
 
@@ -405,6 +416,7 @@ impl CommonWidget {
         }
 
         let mapped = self.map_cursor(bounds, cursor);
+        let was_hovered = state.hovered;
         if matches!(event, IcedEvent::Mouse(mouse::Event::CursorMoved { .. })) {
             state.hovered = mapped.is_some();
         }
@@ -438,7 +450,7 @@ impl CommonWidget {
             if pending.crossed_threshold
                 && !pending.forwarded
                 && self.interaction_enabled
-                && self.input_current
+                && self.navigation_current
             {
                 shell.publish(Message(wrap(WidgetEvent::PointerPressed {
                     position_px: pending.anchor_px,
@@ -476,7 +488,7 @@ impl CommonWidget {
                 }
             } else if pending.crossed_threshold
                 && self.interaction_enabled
-                && self.input_current
+                && self.navigation_current
                 && let Some(position_px) = release_px
             {
                 shell.publish(Message(wrap(WidgetEvent::PointerPressed {
@@ -522,7 +534,17 @@ impl CommonWidget {
             return;
         }
 
-        if !self.input_current && !routes_while_frame_is_stale(state, event, mapped) {
+        let starts_navigation = self.navigation_current
+            && matches!(
+                event,
+                IcedEvent::Mouse(mouse::Event::ButtonPressed(
+                    mouse::Button::Left | mouse::Button::Middle
+                ))
+            );
+        if !self.input_current
+            && !starts_navigation
+            && !routes_while_frame_is_stale(state, event, mapped)
+        {
             // Coalesce instead of dropping: a hover move that cannot be resolved
             // against stale geometry still records where the pointer is now, so
             // the next render uses the newest position rather than the one from
@@ -537,6 +559,12 @@ impl CommonWidget {
 
         match event {
             IcedEvent::Mouse(mouse::Event::CursorMoved { .. }) => {
+                // Iced broadcasts pointer motion to every widget. A leave
+                // transition must clear even a stale hover, but unrelated
+                // outside motion must not wake every idle plot in a dashboard.
+                if mapped.is_none() && !was_hovered && state.pressed.is_none() {
+                    return;
+                }
                 shell.publish(Message(wrap(WidgetEvent::PointerMoved(mapped))));
                 if state.pressed.is_some() {
                     shell.capture_event();
@@ -648,12 +676,15 @@ impl CommonWidget {
         let entries = vec![
             MenuEntry::action("Reset view", PlotContextMenuAction::ResetView),
             MenuEntry::action("Fit to content", PlotContextMenuAction::FitToContent),
+            #[cfg(any(feature = "clipboard", feature = "file-dialog"))]
             MenuEntry::separator(),
+            #[cfg(feature = "file-dialog")]
             MenuEntry::action_enabled(
                 "Save PNG…",
                 PlotContextMenuAction::SaveImage,
                 self.presented.is_some(),
             ),
+            #[cfg(feature = "clipboard")]
             MenuEntry::action_enabled(
                 "Copy image",
                 PlotContextMenuAction::CopyImage,
@@ -1612,6 +1643,7 @@ mod tests {
             interaction_enabled: true,
             dimension: PlotDimension::TwoD,
             input_current: true,
+            navigation_current: true,
         }
     }
 
@@ -1820,6 +1852,139 @@ mod tests {
                 position_px: (40.0, 45.0)
             }
         );
+    }
+
+    #[test]
+    fn reactive_lag_allows_new_two_d_pan_presses_only_with_current_navigation_geometry() {
+        for navigation_current in [false, true] {
+            for button in [mouse::Button::Left, mouse::Button::Middle] {
+                let mut common = test_common_widget();
+                common.input_current = false;
+                common.navigation_current = navigation_current;
+                let mut tree = test_widget_tree();
+                let node = layout::Node::new(Size::new(100.0, 100.0));
+                let position = Point::new(40.0, 45.0);
+                let mut messages = Vec::new();
+                common.update(
+                    &mut tree,
+                    &IcedEvent::Mouse(mouse::Event::ButtonPressed(button)),
+                    Layout::new(&node),
+                    mouse::Cursor::Available(position),
+                    &mut Shell::new(&mut messages),
+                    MessageKind::Widget2D,
+                );
+                if navigation_current {
+                    assert!(
+                        matches!(messages.as_slice(), [Message(MessageKind::Widget2D(
+                        WidgetEvent::PointerPressed { button: pressed, .. }
+                    ))] if Some(*pressed) == pointer_button(button))
+                    );
+                } else {
+                    assert!(messages.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reactive_lag_allows_new_brush_drag_but_stale_viewport_does_not() {
+        for navigation_current in [false, true] {
+            let mut common = test_common_widget();
+            common.input_current = false;
+            common.navigation_current = navigation_current;
+            let mut tree = test_widget_tree();
+            let node = layout::Node::new(Size::new(100.0, 100.0));
+            let anchor = Point::new(40.0, 45.0);
+            let moved = Point::new(50.0, 55.0);
+            let mut messages = Vec::new();
+            common.update(
+                &mut tree,
+                &IcedEvent::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+                Layout::new(&node),
+                mouse::Cursor::Available(anchor),
+                &mut Shell::new(&mut messages),
+                MessageKind::Widget2D,
+            );
+            assert!(messages.is_empty());
+            common.update(
+                &mut tree,
+                &IcedEvent::Mouse(mouse::Event::CursorMoved { position: moved }),
+                Layout::new(&node),
+                mouse::Cursor::Available(moved),
+                &mut Shell::new(&mut messages),
+                MessageKind::Widget2D,
+            );
+            if navigation_current {
+                assert!(matches!(
+                    messages.as_slice(),
+                    [
+                        Message(MessageKind::Widget2D(WidgetEvent::PointerPressed {
+                            button: PointerButton::Right,
+                            ..
+                        })),
+                        Message(MessageKind::Widget2D(WidgetEvent::PointerMoved(Some(_))))
+                    ]
+                ));
+            } else {
+                assert!(messages.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn outside_motion_is_silent_until_a_hover_or_capture_needs_a_leave() {
+        for input_current in [true, false] {
+            let mut common = test_common_widget();
+            common.input_current = input_current;
+            let mut tree = test_widget_tree();
+            let node = layout::Node::new(Size::new(100.0, 100.0));
+            let layout = Layout::new(&node);
+            for (position, should_publish) in [
+                (Point::new(150.0, 150.0), false),
+                (Point::new(50.0, 50.0), true),
+                (Point::new(150.0, 150.0), true),
+                (Point::new(160.0, 160.0), false),
+            ] {
+                let mut messages = Vec::new();
+                let mut shell = Shell::new(&mut messages);
+                common.update(
+                    &mut tree,
+                    &IcedEvent::Mouse(mouse::Event::CursorMoved { position }),
+                    layout,
+                    mouse::Cursor::Available(position),
+                    &mut shell,
+                    MessageKind::Widget2D,
+                );
+                assert_eq!(!messages.is_empty(), should_publish);
+                if should_publish && position.x > 100.0 {
+                    assert!(matches!(
+                        messages[0].0,
+                        MessageKind::Widget2D(WidgetEvent::PointerMoved(None))
+                    ));
+                }
+            }
+
+            tree.state.downcast_mut::<WidgetState>().pressed = Some(PointerButton::Left);
+            let position = Point::new(170.0, 170.0);
+            let mut messages = Vec::new();
+            let mut shell = Shell::new(&mut messages);
+            common.update(
+                &mut tree,
+                &IcedEvent::Mouse(mouse::Event::CursorMoved { position }),
+                layout,
+                mouse::Cursor::Available(position),
+                &mut shell,
+                MessageKind::Widget2D,
+            );
+            assert!(shell.is_event_captured());
+            drop(shell);
+            assert!(matches!(
+                messages.as_slice(),
+                [Message(MessageKind::Widget2D(WidgetEvent::PointerMoved(
+                    None
+                )))]
+            ));
+        }
     }
 
     #[test]
@@ -2053,6 +2218,7 @@ mod tests {
             interaction_enabled: false,
             dimension: PlotDimension::TwoD,
             input_current: false,
+            navigation_current: false,
         };
         let entries = common.menu_entries();
         let actions = entries
@@ -2064,8 +2230,14 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(actions.contains(&PlotContextMenuAction::ResetView));
         assert!(actions.contains(&PlotContextMenuAction::FitToContent));
-        assert!(actions.contains(&PlotContextMenuAction::SaveImage));
-        assert!(actions.contains(&PlotContextMenuAction::CopyImage));
+        assert_eq!(
+            actions.contains(&PlotContextMenuAction::SaveImage),
+            cfg!(feature = "file-dialog")
+        );
+        assert_eq!(
+            actions.contains(&PlotContextMenuAction::CopyImage),
+            cfg!(feature = "clipboard")
+        );
         assert!(actions.contains(&PlotContextMenuAction::ToggleInteraction));
         for action in [
             PlotContextMenuAction::SaveImage,
@@ -2074,7 +2246,7 @@ mod tests {
             assert!(
                 entries
                     .iter()
-                    .any(|entry| { entry.kind == MenuEntryKind::Action(action) && !entry.enabled }),
+                    .all(|entry| { entry.kind != MenuEntryKind::Action(action) || !entry.enabled }),
                 "image actions must be disabled before a frame is presented"
             );
         }
@@ -2276,6 +2448,7 @@ mod tests {
             interaction_enabled: true,
             dimension: PlotDimension::ThreeD,
             input_current: false,
+            navigation_current: false,
         };
         let main = common.menu_entries();
         let camera = camera_menu_entries();
