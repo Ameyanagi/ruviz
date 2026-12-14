@@ -1134,4 +1134,72 @@ mod legend_customization {
         assert!(radius_first.contains("fill=\"rgb(17,93,151)\""));
         assert!(radius_first.contains("stroke=\"rgb(211,37,89)\""));
     }
+
+    #[test]
+    fn svg_legend_border_width_uses_scaled_style_width() {
+        let edge = Color::from_rgb(211, 37, 89);
+        let edge_attr = format!("stroke=\"rgb({},{},{})\"", edge.r, edge.g, edge.b);
+
+        let rounded_72 = labeled_plot()
+            .legend_style(
+                LegendStyle::default()
+                    .edge_color(Some(edge))
+                    .border_width(4.0),
+            )
+            .legend_position(LegendPosition::UpperRight)
+            .render_to_svg()
+            .unwrap();
+        let rounded_stroke_72 = rounded_72
+            .lines()
+            .find(|line| line.trim_start().starts_with("<rect ") && line.contains(&edge_attr))
+            .unwrap_or_else(|| panic!("missing rounded legend border: {rounded_72}"));
+        assert_eq!(attribute(rounded_stroke_72, "stroke-width"), 4.0);
+
+        let rounded_144 = labeled_plot()
+            .dpi(144)
+            .legend_style(
+                LegendStyle::default()
+                    .edge_color(Some(edge))
+                    .border_width(4.0),
+            )
+            .legend_position(LegendPosition::UpperRight)
+            .render_to_svg()
+            .unwrap();
+        let rounded_stroke_144 = rounded_144
+            .lines()
+            .find(|line| line.trim_start().starts_with("<rect ") && line.contains(&edge_attr))
+            .unwrap_or_else(|| panic!("missing HiDPI rounded legend border: {rounded_144}"));
+        assert_eq!(attribute(rounded_stroke_144, "stroke-width"), 8.0);
+
+        let square_72 = labeled_plot()
+            .legend_style(
+                LegendStyle::default()
+                    .fancy_box(false)
+                    .edge_color(Some(edge))
+                    .border_width(3.5),
+            )
+            .legend_position(LegendPosition::UpperRight)
+            .render_to_svg()
+            .unwrap();
+        let square_stroke_72 = square_72
+            .lines()
+            .find(|line| line.trim_start().starts_with("<rect ") && line.contains(&edge_attr))
+            .unwrap_or_else(|| panic!("missing square legend border: {square_72}"));
+        assert!(!square_stroke_72.contains(" rx=\""));
+        assert_eq!(attribute(square_stroke_72, "stroke-width"), 3.5);
+
+        let zero_border = labeled_plot()
+            .legend_style(
+                LegendStyle::default()
+                    .edge_color(Some(edge))
+                    .border_width(0.0),
+            )
+            .legend_position(LegendPosition::UpperRight)
+            .render_to_svg()
+            .unwrap();
+        assert!(
+            !zero_border.contains(&edge_attr),
+            "zero border width should not emit a border rect: {zero_border}"
+        );
+    }
 }
