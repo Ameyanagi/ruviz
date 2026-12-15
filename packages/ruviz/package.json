@@ -72,7 +72,7 @@
     "pack:dry": "bun run verify:pack"
   },
   "devDependencies": {
-    "typedoc": "^0.28.14",
+    "typedoc": "^0.28.20",
     "typedoc-plugin-markdown": "^4.9.0",
     "typescript": "^5.9.2",
     "vitepress": "^2.0.0-alpha.12"
