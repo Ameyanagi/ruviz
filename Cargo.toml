@@ -89,7 +89,7 @@ unicode-linebreak = "0.1"
 unicode-segmentation = "1.12"
 typst = { version = "0.13.1", optional = true }
 typst-svg = { version = "0.13.1", optional = true }
-typst-render = { version = "0.13.1", optional = true }
+typst-render = { version = "0.14.2", optional = true }
 typst-kit = { version = "0.13.1", default-features = false, features = ["fonts", "embed-fonts"], optional = true }
 
 # Data structures (optional)
