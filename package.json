@@ -35,7 +35,7 @@
   "devDependencies": {
     "@playwright/test": "^1.59.1",
     "lefthook": "^2.1.5",
-    "oxfmt": "^0.42.0",
+    "oxfmt": "^0.82.0",
     "oxlint": "^1.57.0"
   }
 }
