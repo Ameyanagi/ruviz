@@ -42,7 +42,7 @@ async-channel = "2"
 bytes = "1.9"
 arboard = { version = "3.7", optional = true }
 rfd = { version = "0.18", optional = true }
-ruviz = { version = "=0.15.2", path = "../../..", default-features = false }
+ruviz = { version = "=0.16.0", path = "../../..", default-features = false }
 
 [dev-dependencies]
 # `default-features = false` drops iced's default renderer set, so `wgpu` and

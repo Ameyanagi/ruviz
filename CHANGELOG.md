@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-15
+
 ### Added
 
 - `Plot::legend_style` and `legend_spacing`, also available on `PlotBuilder`,

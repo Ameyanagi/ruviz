@@ -17,8 +17,8 @@ also needs the platform backend.
 [dependencies]
 gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
-ruviz = { version = "0.15.2", features = ["3d"] }
-ruviz-gpui = { version = "0.15.2", features = ["3d"] }
+ruviz = { version = "0.16.0", features = ["3d"] }
+ruviz-gpui = { version = "0.16.0", features = ["3d"] }
 ```
 
 Start the application with `gpui_platform::application()`. GPUI 0.3 opens
@@ -33,8 +33,8 @@ minimal 2D configuration is
 
 ```toml
 [dependencies]
-ruviz = { version = "0.15.2", default-features = false }
-ruviz-gpui = { version = "0.15.2", default-features = false }
+ruviz = { version = "0.16.0", default-features = false }
+ruviz-gpui = { version = "0.16.0", default-features = false }
 ```
 
 Cargo combines features from every dependency. Enable `parallel` for parallel

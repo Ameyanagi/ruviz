@@ -4920,7 +4920,7 @@ dependencies = [
 
 [[package]]
 name = "ruviz"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -4949,7 +4949,7 @@ dependencies = [
 
 [[package]]
 name = "ruviz-gpui"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "arboard",
  "futures",

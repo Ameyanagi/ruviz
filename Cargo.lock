@@ -5368,7 +5368,7 @@ dependencies = [
 
 [[package]]
 name = "ruviz"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "approx",
@@ -5428,7 +5428,7 @@ dependencies = [
 
 [[package]]
 name = "ruviz-py"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "image",
  "numpy",
@@ -5439,7 +5439,7 @@ dependencies = [
 
 [[package]]
 name = "ruviz-web"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",

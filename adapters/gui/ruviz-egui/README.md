@@ -157,7 +157,7 @@ data support, and ruviz's parallel rendering. Each is optional:
 For a host that supplies its own egui fonts and export UI:
 
 ```toml
-ruviz-egui = { version = "0.15.2", default-features = false, features = ["parallel"] }
+ruviz-egui = { version = "0.16.0", default-features = false, features = ["parallel"] }
 ```
 
 Without `file-dialog`, the context menu omits Save PNG.
