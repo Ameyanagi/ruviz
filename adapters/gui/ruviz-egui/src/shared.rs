@@ -229,17 +229,18 @@ pub(crate) fn color_image(image: &Image) -> ColorImage {
     )
 }
 
-/// Build a `ColorImage` from a layer's native buffer with no alpha conversion.
+/// Prepare egui's shared texture payload on the render worker.
 ///
 /// `Color32::from_rgba_premultiplied` is a plain field copy while
 /// `from_rgba_unmultiplied` multiplies every channel, so taking ruviz's native
-/// premultiplied layer here removes a full-frame pass rather than adding one.
-pub(crate) fn layer_color_image(layer: &RenderedLayer) -> ColorImage {
+/// premultiplied layer here removes a full-frame conversion.
+pub(crate) fn layer_image_data(layer: &RenderedLayer) -> egui::ImageData {
     let size = [layer.width() as usize, layer.height() as usize];
     match layer.alpha_mode() {
         AlphaMode::Premultiplied => ColorImage::from_rgba_premultiplied(size, layer.pixels()),
         AlphaMode::Straight => ColorImage::from_rgba_unmultiplied(size, layer.pixels()),
     }
+    .into()
 }
 
 /// Upload a layer, reusing the existing texture allocation when there is one.
@@ -247,9 +248,8 @@ pub(crate) fn upload_texture(
     context: &egui::Context,
     texture: &mut Option<TextureHandle>,
     name: impl FnOnce() -> String,
-    layer: &RenderedLayer,
+    color: egui::ImageData,
 ) {
-    let color = layer_color_image(layer);
     match texture {
         Some(texture) => texture.set(color, LAYER_TEXTURE_OPTIONS),
         None => *texture = Some(context.load_texture(name(), color, LAYER_TEXTURE_OPTIONS)),
@@ -354,8 +354,9 @@ impl<T> Drop for RenderWorker<T> {
     }
 }
 
+#[cfg(feature = "file-dialog")]
 pub(crate) fn spawn_png_save(
-    image: Arc<Image>,
+    capture: impl FnOnce() -> Arc<Image> + Send + 'static,
     suggested_name: &str,
     completion: Sender<Result<(), AdapterError>>,
     repaint: egui::Context,
@@ -380,7 +381,8 @@ pub(crate) fn spawn_png_save(
                 {
                     path.set_extension("png");
                 }
-                write_png(image.as_ref(), &path)
+                // Only materialize straight RGBA after the user accepts.
+                write_png(&capture(), &path)
             });
             let _ = completion.send(result);
             repaint.request_repaint();
@@ -389,6 +391,20 @@ pub(crate) fn spawn_png_save(
         .map_err(|error| AdapterError::new(AdapterErrorKind::Interaction, error))
 }
 
+#[cfg(not(feature = "file-dialog"))]
+pub(crate) fn spawn_png_save(
+    _capture: impl FnOnce() -> Arc<Image> + Send + 'static,
+    _suggested_name: &str,
+    _completion: Sender<Result<(), AdapterError>>,
+    _repaint: egui::Context,
+) -> Result<(), AdapterError> {
+    Err(AdapterError::new(
+        AdapterErrorKind::Interaction,
+        "native PNG save dialogs require the ruviz-egui `file-dialog` feature",
+    ))
+}
+
+#[cfg(any(test, feature = "file-dialog"))]
 fn write_png(image: &Image, path: &std::path::Path) -> Result<(), AdapterError> {
     ruviz::export::write_rgba_png_atomic(path, image)
         .map_err(|error| AdapterError::new(AdapterErrorKind::Interaction, error))
@@ -415,6 +431,22 @@ pub(crate) fn paint_texture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(feature = "file-dialog"))]
+    #[test]
+    fn disabled_native_dialogs_report_a_feature_error_without_spawning_work() {
+        let (completion, receiver) = mpsc::channel();
+        let error = spawn_png_save(
+            || panic!("a disabled dialog must not compose pixels"),
+            "plot.png",
+            completion,
+            egui::Context::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), AdapterErrorKind::Interaction);
+        assert!(error.message().contains("file-dialog"));
+        assert!(receiver.try_recv().is_err());
+    }
 
     #[test]
     fn a_panicking_render_is_reported_instead_of_unwinding_the_worker() {

@@ -26,18 +26,11 @@ SUPPORTED_GPUI_TARGETS = {
     'cfg(target_os = "macos")',
     'cfg(target_os = "windows")',
 }
-WORKSPACE_ONLY_DEV_DEPENDENCIES = {"gpui_macos", "gpui_platform"}
-# Registry GPUI still brings xattr 0.2, whose Linux ENOATTR alias was removed in
-# libc 0.2.190. This must constrain published consumers, not only our lockfile.
-LINUX_LIBC_REQUIREMENT = ">=0.2, <0.2.190"
+GPUI_REQUIREMENT = "0.3.0"
 
 # `adapters/gpui` is its own workspace, deliberately outside the one rooted
-# at the repository root. `[patch.crates-io]` is workspace-scoped and
-# `default-members` does not exempt it, so as long as the adapter was a root
-# member its pin to a zed monorepo git rev applied to *every* cargo command in
-# the repository — `cargo check -p ruviz` included. The checks below assert the
-# split as strictly as the previous membership assertion did, plus the invariant
-# the split buys: the root workspace resolves entirely from crates.io.
+# at the repository root. Keep its platform dependencies isolated while both
+# workspaces and published consumers resolve their external crates from crates.io.
 GPUI_CRATE_DIR = "adapters/gpui"
 
 
@@ -49,9 +42,6 @@ class VerificationError(RuntimeError):
 class WorkspaceContract:
     version: str
     gpui_version: str
-    gpui_patch_git: str
-    gpui_patch_rev: str
-    workspace_only_dev_dependencies: frozenset[str]
     # Directory `cargo package --package ruviz-gpui` has to run in: the adapter
     # is no longer reachable from the repository-root workspace.
     gpui_workspace: Path = Path(GPUI_CRATE_DIR)
@@ -96,29 +86,13 @@ def require_registry_dependency(dependency: Any, *, name: str, version: str) -> 
         raise VerificationError(
             f"{name} must require version {version}, got {dependency.get('version')!r}"
         )
-    forbidden = sorted(key for key in ("git", "path", "registry") if key in dependency)
+    forbidden = sorted(
+        key for key in ("git", "path", "registry", "registry-index") if key in dependency
+    )
     if forbidden:
         raise VerificationError(
             f"{name} must resolve from crates.io; found {', '.join(forbidden)}"
         )
-
-
-def require_linux_libc_compatibility(manifest: dict[str, Any]) -> None:
-    """Keep legacy GPUI's Linux compatibility bound in published manifests."""
-    dependency = (
-        manifest.get("target", {})
-        .get('cfg(target_os = "linux")', {})
-        .get("dependencies", {})
-        .get("libc")
-    )
-    if isinstance(dependency, str):
-        dependency = {"version": dependency}
-    require_registry_dependency(
-        dependency, name="Linux libc compatibility dependency",
-        version=LINUX_LIBC_REQUIREMENT,
-    )
-    if dependency.get("optional", False):
-        raise VerificationError("Linux libc compatibility dependency must not be optional")
 
 
 def iter_dependency_tables(
@@ -140,23 +114,15 @@ def iter_dependency_tables(
     return tables
 
 
-def validate_active_dependency_sources(
-    crate: ExtractedCrate,
-    workspace_only_dev_dependencies: frozenset[str] = frozenset(
-        WORKSPACE_ONLY_DEV_DEPENDENCIES
-    ),
-) -> None:
+def validate_active_dependency_sources(crate: ExtractedCrate) -> None:
     for table_name, dependencies in iter_dependency_tables(crate.manifest):
         for name, dependency in dependencies.items():
-            if name in workspace_only_dev_dependencies:
-                raise VerificationError(
-                    f"normalized {crate.name} manifest leaked workspace-only "
-                    f"dependency {name} in {table_name}"
-                )
             if not isinstance(dependency, dict):
                 continue
             forbidden = sorted(
-                key for key in ("git", "path", "registry") if key in dependency
+                key
+                for key in ("git", "path", "registry", "registry-index")
+                if key in dependency
             )
             if forbidden:
                 raise VerificationError(
@@ -166,18 +132,9 @@ def validate_active_dependency_sources(
 
 
 def require_registry_only_lockfile(lockfile: Path) -> None:
-    """The root workspace must resolve every package from crates.io.
-
-    This is the invariant the ruviz-gpui workspace split exists to create, and
-    it is a strictly stronger statement than "the GPUI patch is not in the root
-    manifest": a `git+` source can also arrive through a transitive dependency,
-    a `[patch]` on some other crate, or a git dependency added to `ruviz-web` or
-    `bindings/python`. Asserting it on the lockfile catches all of those at
-    once, and it is what makes "no git source can leak into the published ruviz
-    package" true by construction rather than by inspection of the archive.
-    """
+    """Require crates.io for every external package, including transitive crates."""
     if not lockfile.is_file():
-        raise VerificationError(f"root lockfile is missing: {lockfile}")
+        raise VerificationError(f"workspace lockfile is missing: {lockfile}")
     try:
         lock = tomllib.loads(lockfile.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
@@ -191,38 +148,75 @@ def require_registry_only_lockfile(lockfile: Path) -> None:
         f"{package.get('name')} {package.get('version')} ({package['source']})"
         for package in packages
         if isinstance(package, dict)
-        and isinstance(package.get("source"), str)
-        and package["source"].startswith("git+")
+        and package.get("source") is not None
+        and not is_crates_io_source(package["source"])
     )
     if offenders:
         shown = ", ".join(offenders[:5])
         if len(offenders) > 5:
             shown += f", and {len(offenders) - 5} more"
         raise VerificationError(
-            f"{lockfile} resolves {len(offenders)} git dependencies, so a root "
-            f"cargo command no longer builds only crates.io code: {shown}"
+            f"{lockfile} resolves {len(offenders)} non-crates.io dependencies: {shown}"
         )
 
 
-def require_pinned_zed_git_dependencies(
-    manifest: dict[str, Any], *, git: str, rev: str
-) -> None:
-    """Every git dependency in ruviz-gpui must name the patched zed pin.
+def require_gpui_manifest_contract(manifest: dict[str, Any]) -> None:
+    """Check the registry GPUI requirements shared by source and packaged crates."""
+    if "patch" in manifest:
+        raise VerificationError("ruviz-gpui must declare no `[patch]` table")
 
-    The `gpui_macos`/`gpui_platform` dev-dependencies must be built from the
-    same zed revision as the `[patch.crates-io]` override, or the test build and
-    the library build disagree about which GPUI they are linking. That used to
-    be maintained by a comment; this makes the drift a verification failure.
-    """
+    gpui_targets: set[str] = set()
+    for target, target_manifest in manifest.get("target", {}).items():
+        dependency = target_manifest.get("dependencies", {}).get("gpui")
+        if dependency is None:
+            continue
+        gpui_targets.add(target)
+        require_registry_dependency(
+            dependency, name=f"gpui ({target})", version=GPUI_REQUIREMENT
+        )
+        if dependency.get("default-features") is not False:
+            raise VerificationError(f"gpui ({target}) must disable default features")
+        if dependency.get("optional", False):
+            raise VerificationError(f"gpui ({target}) must not be optional")
+    if gpui_targets != SUPPORTED_GPUI_TARGETS:
+        raise VerificationError(
+            "ruviz-gpui must use registry GPUI on Linux, macOS, and Windows only"
+        )
+    if "gpui" in manifest.get("dependencies", {}):
+        raise VerificationError("ruviz-gpui must keep GPUI dependencies target-specific")
+
+    for name in ("gpui", "gpui_platform"):
+        dependency = dependency_table(manifest, "dev-dependencies", name)
+        require_registry_dependency(
+            dependency, name=f"{name} dev dependency", version=GPUI_REQUIREMENT
+        )
+        if name == "gpui":
+            if dependency.get("default-features") is not False:
+                raise VerificationError(
+                    "gpui dev dependency must disable default features"
+                )
+            if "test-support" not in dependency.get("features", []):
+                raise VerificationError("gpui dev dependency must enable test-support")
+
     for table_name, dependencies in iter_dependency_tables(manifest):
         for name, dependency in dependencies.items():
-            if not isinstance(dependency, dict) or "git" not in dependency:
-                continue
-            if dependency["git"] != git or dependency.get("rev") != rev:
+            if name == "gpui_platform" and not table_name.endswith("dev-dependencies"):
+                raise VerificationError("gpui_platform must remain a dev dependency")
+            if name == "libc":
                 raise VerificationError(
-                    f"ruviz-gpui git dependency {name} in {table_name} is pinned "
-                    f"to {dependency['git']}@{dependency.get('rev')}, but the "
-                    f"GPUI patch pins {git}@{rev}"
+                    "ruviz-gpui must remove the legacy direct libc compatibility dependency"
+                )
+            if not isinstance(dependency, dict):
+                continue
+            forbidden = {"git", "path", "registry", "registry-index"}.intersection(
+                dependency
+            )
+            if table_name == "dependencies" and name == "ruviz":
+                forbidden.discard("path")
+            if forbidden:
+                raise VerificationError(
+                    f"ruviz-gpui dependency {name} in {table_name} must resolve "
+                    f"from crates.io; found {', '.join(sorted(forbidden))}"
                 )
 
 
@@ -235,21 +229,22 @@ def inspect_workspace(workspace: Path) -> WorkspaceContract:
     members = root_workspace.get("members", [])
     if not isinstance(members, list) or GPUI_CRATE_DIR in members:
         raise VerificationError(
-            f"{GPUI_CRATE_DIR} must not be a member of the root workspace; its "
-            "GPUI git patch would then apply to every root cargo command"
+            f"{GPUI_CRATE_DIR} must not be a member of the root workspace; "
+            "keep its platform dependencies isolated"
         )
     if GPUI_CRATE_DIR not in root_workspace.get("exclude", []):
         raise VerificationError(
             f"the root workspace must list {GPUI_CRATE_DIR} in `exclude` so it "
             "cannot be pulled back in"
         )
-    if root_manifest.get("patch"):
+    if "patch" in root_manifest:
         raise VerificationError(
             "the root workspace must declare no `[patch]` table; every root "
             "cargo command has to resolve from crates.io alone"
         )
     require_registry_only_lockfile(workspace / "Cargo.lock")
-    require_linux_libc_compatibility(gpui_manifest)
+    require_registry_only_lockfile(gpui_workspace / "Cargo.lock")
+    require_gpui_manifest_contract(gpui_manifest)
 
     if not isinstance(gpui_manifest.get("workspace"), dict):
         raise VerificationError(
@@ -280,53 +275,9 @@ def inspect_workspace(workspace: Path) -> WorkspaceContract:
             "the core crate"
         )
 
-    patch = gpui_manifest.get("patch", {}).get("crates-io", {}).get("gpui")
-    if not isinstance(patch, dict) or not patch.get("git") or not patch.get("rev"):
-        raise VerificationError(
-            f"the GPUI override must be a pinned git patch in {GPUI_CRATE_DIR}"
-        )
-    require_pinned_zed_git_dependencies(
-        gpui_manifest, git=str(patch["git"]), rev=str(patch["rev"])
-    )
-
-    gpui_versions: set[str] = set()
-    gpui_targets: set[str] = set()
-    for target, target_manifest in gpui_manifest.get("target", {}).items():
-        dependency = target_manifest.get("dependencies", {}).get("gpui", {})
-        if dependency:
-            gpui_targets.add(target)
-            if isinstance(dependency, str):
-                gpui_versions.add(dependency)
-            elif isinstance(dependency, dict) and isinstance(
-                dependency.get("version"), str
-            ):
-                if any(key in dependency for key in ("git", "path", "registry")):
-                    raise VerificationError(
-                        f"ruviz-gpui target {target} must declare GPUI from crates.io"
-                    )
-                gpui_versions.add(dependency["version"])
-            else:
-                raise VerificationError(f"invalid GPUI dependency for target {target}")
-
-    if gpui_targets != SUPPORTED_GPUI_TARGETS or len(gpui_versions) != 1:
-        raise VerificationError(
-            "ruviz-gpui must use one GPUI version on Linux, macOS, and Windows"
-        )
-
-    workspace_only_dev_dependencies = {
-        name
-        for table_name, dependencies in iter_dependency_tables(gpui_manifest)
-        if table_name.endswith("dev-dependencies")
-        for name, dependency in dependencies.items()
-        if isinstance(dependency, dict)
-        and any(key in dependency for key in ("git", "path"))
-    }
     return WorkspaceContract(
         version=version,
-        gpui_version=gpui_versions.pop(),
-        gpui_patch_git=str(patch["git"]),
-        gpui_patch_rev=str(patch["rev"]),
-        workspace_only_dev_dependencies=frozenset(workspace_only_dev_dependencies),
+        gpui_version=GPUI_REQUIREMENT,
         gpui_workspace=gpui_workspace,
     )
 
@@ -576,27 +527,12 @@ def validate_normalized_manifests(
     ruviz_gpui: ExtractedCrate,
     contract: WorkspaceContract,
 ) -> None:
-    validate_active_dependency_sources(ruviz, contract.workspace_only_dev_dependencies)
-    validate_active_dependency_sources(
-        ruviz_gpui, contract.workspace_only_dev_dependencies
-    )
-    require_linux_libc_compatibility(ruviz_gpui.manifest)
+    validate_active_dependency_sources(ruviz)
+    validate_active_dependency_sources(ruviz_gpui)
+    require_gpui_manifest_contract(ruviz_gpui.manifest)
 
     dependency = dependency_table(ruviz_gpui.manifest, "dependencies", "ruviz")
     require_registry_dependency(dependency, name="ruviz", version=contract.version)
-
-    gpui_targets: set[str] = set()
-    for target, target_manifest in ruviz_gpui.manifest.get("target", {}).items():
-        gpui = target_manifest.get("dependencies", {}).get("gpui")
-        if gpui is not None:
-            gpui_targets.add(target)
-            require_registry_dependency(
-                gpui, name=f"gpui ({target})", version=contract.gpui_version
-            )
-    if gpui_targets != SUPPORTED_GPUI_TARGETS:
-        raise VerificationError(
-            "normalized ruviz-gpui manifest is missing a supported-target GPUI dependency"
-        )
 
     if ruviz.manifest.get("package", {}).get("version") != contract.version:
         raise VerificationError("normalized ruviz manifest version changed")
@@ -720,19 +656,13 @@ def validate_metadata(
                 f"Cargo metadata has an invalid source for {package.get('name')}: "
                 f"{source!r}"
             )
-        elif source.startswith("git+") and (
-            contract.gpui_patch_git in source or contract.gpui_patch_rev in source
-        ):
-            raise VerificationError(f"workspace GPUI git patch leaked: {source}")
         elif source.startswith("git+"):
             raise VerificationError(
                 f"unexpected git dependency leaked into consumer: {source}"
             )
-
-        if package.get("name") in contract.workspace_only_dev_dependencies:
+        elif not is_crates_io_source(source):
             raise VerificationError(
-                f"workspace-only dev dependency resolved in consumer: "
-                f"{package.get('name')}"
+                f"unexpected non-crates.io dependency in consumer: {source}"
             )
 
     def one_package(name: str, version: str) -> dict[str, Any]:
@@ -768,7 +698,23 @@ def validate_metadata(
     elif expected_vcs_sha is not None:
         require_registry_vcs_sha(core, expected_vcs_sha)
 
-    gpui = one_package("gpui", contract.gpui_version)
+    gpui_packages = [package for package in packages if package.get("name") == "gpui"]
+    if len(gpui_packages) != 1:
+        raise VerificationError(
+            f"expected exactly one GPUI package, found {len(gpui_packages)}"
+        )
+    gpui = gpui_packages[0]
+    # Cargo's `0.3.0` requirement accepts future stable 0.3.x patch releases.
+    # Check the resolved version range instead of pinning the consumer to the
+    # minimum version declared in the adapter's source manifest.
+    gpui_version = gpui.get("version")
+    if not isinstance(gpui_version, str) or re.fullmatch(
+        r"0\.3\.(?:0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
+        gpui_version,
+    ) is None:
+        raise VerificationError(
+            f"GPUI {gpui_version!r} is incompatible with {contract.gpui_version}"
+        )
     if not is_crates_io_source(gpui.get("source")):
         raise VerificationError(
             f"GPUI must resolve from crates.io, got {gpui.get('source')!r}"
@@ -808,6 +754,9 @@ def validate_metadata(
 
     require_features(core, {"3d", "gpu"})
     require_features(adapter, {"3d", "3d-gpu", "gpu"})
+    require_features(gpui, set())
+    if "test-support" in node_for(gpui)["features"]:
+        raise VerificationError("GPUI test-support dev feature leaked into consumer")
 
     def require_normal_edge(
         package: dict[str, Any], dependency_name: str, expected_id: str
@@ -1028,9 +977,9 @@ def verify(args: argparse.Namespace) -> None:
 
         print(
             f"Verified ruviz {contract.version} and ruviz-gpui {contract.version} "
-            f"in {args.mode} mode: GPUI {contract.gpui_version} is registry-sourced, "
-            f"{GPUI_CRATE_DIR} is a separate workspace, and the root lockfile "
-            "resolves entirely from crates.io."
+            f"in {args.mode} mode: GPUI requirement {contract.gpui_version} resolves "
+            f"from crates.io, {GPUI_CRATE_DIR} is a separate workspace, and both "
+            "workspace lockfiles resolve entirely from crates.io."
         )
 
 

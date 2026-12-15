@@ -225,9 +225,6 @@ jobs:
       - name: Build documentation
         run: cargo doc --no-deps --all-features
 
-      # ruviz-gpui is its own Cargo workspace, so that the zed-pinned
-      # [patch.crates-io] gpui override stops applying to every root cargo
-      # command. It is not a root member: reach it by manifest path.
       - name: Verify ruviz-gpui compiles
         run: cargo check --manifest-path adapters/gpui/Cargo.toml --locked
 
@@ -324,7 +321,7 @@ jobs:
         with:
           command: build
           maturin-version: v1.12.6
-          rust-toolchain: 1.99.0
+          rust-toolchain: 1.100.1
           working-directory: bindings/python
           args: --release --out dist
 
@@ -369,7 +366,7 @@ jobs:
         with:
           command: build
           maturin-version: v1.12.6
-          rust-toolchain: 1.99.0
+          rust-toolchain: 1.100.1
           working-directory: bindings/python
           args: --release --out dist
 
@@ -414,7 +411,7 @@ jobs:
         with:
           command: build
           maturin-version: v1.12.6
-          rust-toolchain: 1.99.0
+          rust-toolchain: 1.100.1
           working-directory: bindings/python
           args: --release --out dist
 
@@ -458,7 +455,7 @@ jobs:
         with:
           command: build
           maturin-version: v1.12.6
-          rust-toolchain: 1.99.0
+          rust-toolchain: 1.100.1
           manylinux: 2_28
           target: x86_64-unknown-linux-gnu
           working-directory: bindings/python
@@ -502,7 +499,7 @@ jobs:
         with:
           command: build
           maturin-version: v1.12.6
-          rust-toolchain: 1.99.0
+          rust-toolchain: 1.100.1
           manylinux: 2_28
           target: aarch64-unknown-linux-gnu
           working-directory: bindings/python

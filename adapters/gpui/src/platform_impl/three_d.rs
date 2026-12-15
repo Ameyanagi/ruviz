@@ -1,10 +1,9 @@
 use super::*;
 
 use ruviz::core::{
-    BackgroundRenderBackend3D, BackgroundRenderJob3D, BackgroundRenderOutcome3D,
-    BackgroundRenderer3D, Camera3D, CameraSnapshot3D, InputEvent3D, InteractivePlot3DSession,
-    PickHit3D, PlottingError, PointerButton3D, RenderStamp3D, StampedPick3D, TryIntoPlot3DSession,
-    ViewStamp3D,
+    BackgroundRenderBackend3D, BackgroundRenderJob3D, BackgroundRenderer3D, Camera3D,
+    CameraSnapshot3D, InputEvent3D, InteractivePlot3DSession, PickHit3D, PlottingError,
+    PointerButton3D, RenderStamp3D, StampedPick3D, TryIntoPlot3DSession, ViewStamp3D,
     adapter::{
         ImageFit as CoreImageFit, LatestRequestScheduler, LogicalPoint, LogicalRect,
         ScheduledRequest, ScheduledRequestId, fitted_content_rect, logical_to_physical,
@@ -208,8 +207,8 @@ struct InteractionLayout3D {
 /// GPUI image-backed adapter for a retained ruviz 3D session.
 ///
 /// Rendering is captured on the UI thread as an immutable
-/// [`BackgroundRenderJob3D`] and executed on GPUI's background executor. Image
-/// construction and presentation happen back on the UI thread. With `3d-gpu`,
+/// [`BackgroundRenderJob3D`]. GPUI's background executor renders the scene and
+/// prepares the image for presentation on the UI thread. With `3d-gpu`,
 /// a worker-owned GPU renderer is retained across jobs, then each frame is read
 /// back for GPUI upload. This does not claim direct texture interop or zero-copy
 /// presentation.
@@ -401,6 +400,12 @@ impl RuvizPlot3D {
         self.set_plot_keep_view(plot, cx)
     }
 
+    /// Return the last displayed 3D frame as straight-alpha RGBA without
+    /// scheduling a render. During a camera move this can be the previous frame.
+    pub fn export_image(&self) -> Option<RuvizImage> {
+        render_image_to_ruviz(&self.cached_frame.as_ref()?.image)
+    }
+
     /// Change between interactive and static behavior.
     pub fn set_interactive(&mut self, interactive: bool, cx: &mut Context<Self>) {
         self.options.interactive = interactive;
@@ -451,7 +456,6 @@ impl RuvizPlot3D {
 
     fn prepaint(
         &mut self,
-        entity: Entity<Self>,
         bounds: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -486,11 +490,7 @@ impl RuvizPlot3D {
         }
 
         let desired_view = self.session.view_stamp();
-        let cached_is_current = self
-            .cached_frame
-            .as_ref()
-            .is_some_and(|frame| frame.stamp.view() == desired_view);
-        if !cached_is_current && self.requested_view != Some(desired_view) {
+        if !self.is_frame_current() && self.requested_view != Some(desired_view) {
             match self.session.background_render_job() {
                 Ok(job) => {
                     let request = RenderRequest3D {
@@ -499,7 +499,7 @@ impl RuvizPlot3D {
                     };
                     self.requested_view = Some(desired_view);
                     if let Some(scheduled) = self.scheduler.request(request) {
-                        self.start_render(entity, scheduled, cx);
+                        self.start_render(scheduled, cx);
                     }
                 }
                 Err(error) => self.report_error(error, cx),
@@ -524,7 +524,6 @@ impl RuvizPlot3D {
 
     fn start_render(
         &mut self,
-        entity: Entity<Self>,
         scheduled: ScheduledRequest<RenderRequest3D>,
         cx: &mut Context<Self>,
     ) {
@@ -535,20 +534,21 @@ impl RuvizPlot3D {
         let render_stamp = job.stamp();
         let background_renderer = Arc::clone(&self.background_renderer);
         let background = cx.background_executor().spawn(async move {
-            background_renderer
+            let rendered = background_renderer
                 .lock()
                 .map_err(|_| {
                     PlottingError::RenderError(
                         "GPUI 3D background renderer lock was poisoned".to_string(),
                     )
                 })?
-                .render(job)
+                .render(job)?;
+            Ok(render_image_from_ruviz(rendered.image))
         });
 
         let task = cx.spawn(async move |weak, cx| {
             let result = background.await;
             let _ = weak.update(cx, |view, cx| {
-                view.finish_render(entity, request_id, render_stamp, size_px, result, cx);
+                view.finish_render(request_id, render_stamp, size_px, result, cx);
             });
         });
         self.in_flight_render = Some(task);
@@ -556,11 +556,10 @@ impl RuvizPlot3D {
 
     fn finish_render(
         &mut self,
-        entity: Entity<Self>,
         request_id: ScheduledRequestId,
         render_stamp: RenderStamp3D,
         size_px: (u32, u32),
-        result: Result<ruviz::core::RenderedImage3D>,
+        result: Result<Arc<RenderImage>>,
         cx: &mut Context<Self>,
     ) {
         let Some(completion) = self.scheduler.complete(request_id) else {
@@ -568,26 +567,21 @@ impl RuvizPlot3D {
         };
         self.in_flight_render = None;
 
-        match result {
-            Ok(rendered) if completion.install => match self.session.classify_render(rendered) {
-                BackgroundRenderOutcome3D::Current(rendered) => {
+        if completion.install && self.session.is_render_current(render_stamp) {
+            match result {
+                Ok(image) => {
                     self.cached_frame = Some(CachedFrame3D {
-                        image: render_image_from_ruviz(rendered.image),
-                        stamp: rendered.stamp,
+                        image,
+                        stamp: render_stamp,
                         size_px,
-                    });
+                    })
                 }
-                BackgroundRenderOutcome3D::Superseded { .. } => {}
-            },
-            Ok(_) => {}
-            Err(error) if completion.install && self.session.is_render_current(render_stamp) => {
-                self.report_error(error, cx);
+                Err(error) => self.report_error(error, cx),
             }
-            Err(_) => {}
         }
 
         if let Some(next) = completion.next {
-            self.start_render(entity, next, cx);
+            self.start_render(next, cx);
         }
         cx.notify();
     }
@@ -598,7 +592,8 @@ impl RuvizPlot3D {
         map_position_to_frame(component_bounds, layout, position)
     }
 
-    fn installed_view_is_current(&self) -> bool {
+    /// Whether the displayed frame matches the current scene, camera and target.
+    pub fn is_frame_current(&self) -> bool {
         self.cached_frame
             .as_ref()
             .is_some_and(|frame| frame.stamp.view() == self.session.view_stamp())
@@ -651,7 +646,7 @@ impl RuvizPlot3D {
     }
 
     fn pointer_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> Result<()> {
-        if !self.installed_view_is_current() {
+        if !self.is_frame_current() {
             return Ok(());
         }
         let Some((x, y)) = self.local_position(event.position) else {
@@ -667,8 +662,18 @@ impl RuvizPlot3D {
         Ok(())
     }
 
+    // Orbit, pan and wheel deltas do not depend on pick geometry. Keep
+    // accepting them while an earlier camera update is still rendering.
+    fn camera_input_ready(&self) -> bool {
+        let current = self.session.view_stamp();
+        self.cached_frame.as_ref().is_some_and(|frame| {
+            let displayed = frame.stamp.view();
+            displayed.same_scene(current) && displayed.same_target(current)
+        })
+    }
+
     fn pointer_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) -> Result<()> {
-        if !self.installed_view_is_current() {
+        if self.active_pointer_button.is_none() || !self.camera_input_ready() {
             return Ok(());
         }
         let Some((x, y)) = self.local_position(event.position) else {
@@ -684,7 +689,7 @@ impl RuvizPlot3D {
         if self.active_pointer_button != Some(button) {
             return Ok(());
         }
-        if !self.installed_view_is_current() {
+        if !self.is_frame_current() {
             self.cancel_drag();
             return Ok(());
         }
@@ -715,9 +720,9 @@ impl RuvizPlot3D {
         }
     }
 
-    fn scroll(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) -> Result<bool> {
+    fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) -> Result<bool> {
         if !self.options.interactive
-            || !self.installed_view_is_current()
+            || !self.camera_input_ready()
             || self.local_position(event.position).is_none()
         {
             return Ok(false);
@@ -726,6 +731,9 @@ impl RuvizPlot3D {
             ScrollDelta::Pixels(point) => -f32::from(point.y),
             ScrollDelta::Lines(point) => point.y * LINE_SCROLL_DELTA_PX,
         };
+        if delta_y == 0.0 || !delta_y.is_finite() {
+            return Ok(false);
+        }
         self.apply(InputEvent3D::Wheel { delta_y }, cx)?;
         Ok(true)
     }
@@ -750,15 +758,13 @@ impl Render for RuvizPlot3D {
             {
                 let entity = entity.clone();
                 move |bounds, window, cx| {
-                    let entity_for_render = entity.clone();
-                    entity.update(cx, move |view, cx| {
-                        view.prepaint(entity_for_render, bounds, window, cx)
-                    })
+                    entity.update(cx, |view, cx| view.prepaint(bounds, window, cx))
                 }
             },
-            move |_bounds, frame: Option<PaintFrame3D>, window, _cx| {
+            move |bounds, frame: Option<PaintFrame3D>, window, _cx| {
                 if let Some(frame) = frame {
                     let _ = window.paint_image(
+                        bounds,
                         frame.content_bounds,
                         Corners::default(),
                         frame.image,
@@ -793,7 +799,7 @@ impl Render for RuvizPlot3D {
             .on_mouse_up_out(MouseButton::Left, cancel_drag_handler(entity.clone()))
             .on_mouse_up_out(MouseButton::Middle, cancel_drag_handler(entity.clone()))
             .on_mouse_up_out(MouseButton::Right, cancel_drag_handler(entity.clone()))
-            .on_scroll_wheel({
+            .on_scroll({
                 let entity = entity.clone();
                 move |event, _, cx| {
                     entity.update(cx, |view, cx| match view.scroll(event, cx) {
@@ -1236,21 +1242,22 @@ mod tests {
                     })
                     .expect("first request should start");
                 view.finish_render(
-                    entity.clone(),
                     scheduled.id(),
                     stamp,
                     (2, 1),
-                    Ok(ruviz::core::RenderedImage3D {
-                        image: ruviz::core::Image::new(
-                            2,
-                            1,
-                            vec![10, 20, 30, 255, 40, 50, 60, 255],
-                        ),
-                        stamp,
-                    }),
+                    Ok(render_image_from_ruviz(ruviz::core::Image::new(
+                        2,
+                        1,
+                        vec![10, 20, 30, 255, 40, 50, 60, 255],
+                    ))),
                     cx,
                 );
 
+                assert!(view.is_frame_current());
+                assert_eq!(
+                    view.export_image().unwrap().pixels,
+                    [10, 20, 30, 255, 40, 50, 60, 255]
+                );
                 let installed = view.cached_frame.as_ref().expect("installed frame");
                 assert_eq!(installed.size_px, (2, 1));
                 assert_eq!(installed.stamp, stamp);
@@ -1290,10 +1297,10 @@ mod tests {
                     stamp,
                     size_px: (1, 1),
                 });
-                assert!(view.installed_view_is_current());
+                assert!(view.is_frame_current());
 
                 view.session.orbit(1.0, 0.0).expect("camera change");
-                assert!(!view.installed_view_is_current());
+                assert!(!view.is_frame_current());
 
                 let pre_replacement = view
                     .session
@@ -1305,7 +1312,7 @@ mod tests {
                         .interactive_session()
                         .expect("replacement"),
                 );
-                assert!(!view.installed_view_is_current());
+                assert!(!view.is_frame_current());
                 assert!(!view.session.is_render_current(pre_replacement));
             });
         });
@@ -1734,21 +1741,27 @@ mod tests {
                     size: size(px(120.0), px(120.0)),
                 });
 
-                let outside = ScrollWheelEvent {
+                let outside = ScrollEvent {
                     position: point(px(5.0), px(5.0)),
                     delta: ScrollDelta::Lines(point(0.0, 1.0)),
-                    ..ScrollWheelEvent::default()
+                    ..ScrollEvent::default()
                 };
                 assert!(!view.scroll(&outside, cx).expect("outside scroll"));
 
                 let before = view.session.camera();
-                let inside = ScrollWheelEvent {
+                let inside = ScrollEvent {
                     position: point(px(50.0), px(50.0)),
                     delta: ScrollDelta::Lines(point(0.0, 1.0)),
-                    ..ScrollWheelEvent::default()
+                    ..ScrollEvent::default()
                 };
                 assert!(view.scroll(&inside, cx).expect("inside scroll"));
-                assert_ne!(view.session.camera(), before);
+                let after_first = view.session.camera();
+                assert_ne!(after_first, before);
+                assert!(!view.is_frame_current());
+                assert!(view.scroll(&inside, cx).expect("pending camera scroll"));
+                assert_ne!(view.session.camera(), after_first);
+                view.session.resize(320, 200, 1.0).unwrap();
+                assert!(!view.scroll(&inside, cx).expect("stale target"));
             });
         });
     }
@@ -1788,13 +1801,11 @@ mod tests {
             })
         });
 
-        let entity_for_finish = entity.clone();
         cx.update(|cx| {
             entity.update(cx, |view, cx| {
                 let (camera_id, camera_stamp, camera_size) = schedule_error_target(view);
                 view.session.orbit(4.0, 0.0).expect("camera mutation");
                 view.finish_render(
-                    entity_for_finish.clone(),
                     camera_id,
                     camera_stamp,
                     camera_size,
@@ -1811,7 +1822,6 @@ mod tests {
                         .expect("replacement"),
                 );
                 view.finish_render(
-                    entity_for_finish.clone(),
                     replacement_id,
                     replacement_stamp,
                     replacement_size,
@@ -1822,7 +1832,6 @@ mod tests {
 
                 let (current_id, current_stamp, current_size) = schedule_error_target(view);
                 view.finish_render(
-                    entity_for_finish.clone(),
                     current_id,
                     current_stamp,
                     current_size,

@@ -40,7 +40,7 @@ jobs:
       - name: Check dependency advisories
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2
         with:
-          rust-version: '1.99.0'
+          rust-version: '1.100.1'
           arguments: --workspace --all-features --locked
           command: check
           # Keep maintenance notices visible without blocking vulnerability checks.
@@ -63,10 +63,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      # `--all` means "all members of this workspace", and ruviz-gpui is its own
-      # workspace now, so without this step its sources would stop being format
-      # checked. `cargo fmt` only reads the manifest, so this costs nothing —
-      # it never resolves the zed GPUI checkout.
+      # GPUI has its own Cargo workspace.
       - name: Check ruviz-gpui formatting
         run: cargo fmt --all --manifest-path adapters/gpui/Cargo.toml -- --check
 
@@ -108,8 +105,7 @@ jobs:
         run: cargo clippy -p ruviz --no-default-features --features 3d,gpu -- -D warnings
 
       # ruviz-gpui is its own workspace (see the root Cargo.toml), so it is not
-      # reachable by `-p` from here and needs an explicit manifest path. This is
-      # the only CI step that resolves the zed GPUI checkout.
+      # reachable by `-p` from here and needs an explicit manifest path.
       - name: Run clippy for the GPUI default and 3D feature surfaces
         run: |
           cargo clippy --manifest-path adapters/gpui/Cargo.toml --all-targets --locked -- -D warnings
@@ -219,6 +215,9 @@ jobs:
 
       - name: Test native GUI adapter package verifier
         run: uv run python -m unittest scripts/test_verify_gui_adapter_packages.py
+
+      - name: Check native frame pacing statistics without opening windows
+        run: uv run python -m unittest discover -s tools/benchmarks/gui -p 'test_*.py'
 
       - name: Verify packaged adapters from a fresh consumer
         run: uv run python scripts/verify_gui_adapter_packages.py --mode ci
@@ -438,11 +437,11 @@ jobs:
       - name: Install fixed Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.1
 
       - name: Assert the pinned rustc is the one that runs
         env:
-          EXPECTED_RUSTC: "1.99.0"
+          EXPECTED_RUSTC: "1.100.1"
         run: |
           actual="$(rustc --version | cut -d' ' -f2)"
           if [[ "${actual}" != "${EXPECTED_RUSTC}" ]]; then
@@ -520,11 +519,11 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.1
 
       - name: Assert the pinned rustc is the one that runs
         env:
-          EXPECTED_RUSTC: "1.99.0"
+          EXPECTED_RUSTC: "1.100.1"
         run: |
           actual="$(rustc --version | cut -d' ' -f2)"
           if [[ "${actual}" != "${EXPECTED_RUSTC}" ]]; then
@@ -626,11 +625,11 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.1
 
       - name: Assert the pinned rustc is the one that runs
         env:
-          EXPECTED_RUSTC: "1.99.0"
+          EXPECTED_RUSTC: "1.100.1"
         run: |
           actual="$(rustc --version | cut -d' ' -f2)"
           if [[ "${actual}" != "${EXPECTED_RUSTC}" ]]; then
@@ -851,16 +850,19 @@ jobs:
       - name: Check 3D adapter features on the MSRV
         run: cargo check --manifest-path adapters/gui/Cargo.toml --workspace --features 3d --locked
 
+      - name: Check egui and Iced without default features
+        run: cargo check --manifest-path adapters/gui/Cargo.toml --locked -p ruviz-egui -p ruviz-iced --no-default-features --features ruviz-iced/x11,ruviz-iced/3d,ruviz-egui/3d
+
       - name: Check all adapter features and examples on the MSRV
         run: |
           cargo check --manifest-path adapters/gui/Cargo.toml --workspace --all-features --locked
           cargo check --manifest-path adapters/gui/Cargo.toml --workspace --examples --all-features --locked
 
   gpui-msrv:
-    name: GPUI MSRV (1.92)
+    name: GPUI MSRV (1.100)
     runs-on: ubuntu-latest
     env:
-      RUSTUP_TOOLCHAIN: 1.92.0
+      RUSTUP_TOOLCHAIN: 1.100.0
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
     steps:
       - name: Checkout code
@@ -868,14 +870,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust 1.92
+      - name: Install Rust 1.100
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: 1.92.0
+          toolchain: 1.100.0
 
       - name: Assert the GPUI MSRV rustc is the one that runs
         env:
-          EXPECTED_RUSTC: "1.92.0"
+          EXPECTED_RUSTC: "1.100.0"
         run: |
           actual="$(rustc --version | cut -d' ' -f2)"
           if [[ "${actual}" != "${EXPECTED_RUSTC}" ]]; then
@@ -899,6 +901,9 @@ jobs:
 
       - name: Check all GPUI features on the MSRV
         run: cargo check --manifest-path adapters/gpui/Cargo.toml --all-features --locked
+
+      - name: Check GPUI without default features
+        run: cargo check --manifest-path adapters/gpui/Cargo.toml --no-default-features --features 3d --locked
 
       - name: Check GPUI examples on the MSRV
         run: |
@@ -1049,7 +1054,7 @@ jobs:
         with:
           command: build
           maturin-version: v1.12.6
-          rust-toolchain: 1.99.0
+          rust-toolchain: 1.100.1
           manylinux: 2_28
           target: x86_64-unknown-linux-gnu
           working-directory: bindings/python
@@ -1182,9 +1187,6 @@ jobs:
         if: ${{ !matrix.platform.cross }}
         run: cargo check --target ${{ matrix.platform.target }} --features interactive
 
-      # ruviz-gpui is a separate workspace (see the root Cargo.toml): `-p` cannot
-      # reach it, and that is deliberate — every step above this point now
-      # resolves from crates.io alone instead of dragging in the zed checkout.
       - name: Check ruviz-gpui desktop build
         if: ${{ !matrix.platform.cross }}
         run: cargo check --manifest-path adapters/gpui/Cargo.toml --target ${{ matrix.platform.target }} --locked
@@ -1491,11 +1493,11 @@ jobs:
       - name: Install fixed Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.1
 
       - name: Assert the pinned rustc is the one that runs
         env:
-          EXPECTED_RUSTC: "1.99.0"
+          EXPECTED_RUSTC: "1.100.1"
         run: |
           actual="$(rustc --version | cut -d' ' -f2)"
           if [[ "${actual}" != "${EXPECTED_RUSTC}" ]]; then

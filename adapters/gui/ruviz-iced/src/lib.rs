@@ -16,14 +16,14 @@ mod widget;
 use std::sync::Arc;
 
 use iced::Task;
-use iced::widget::image;
+use iced::advanced::image;
 use ruviz::core::{
-    AlphaMode, HitResult, Image, PlotContextMenuAction, PlottingError, StampedInteractiveLayers,
-    source_over_straight_rgba,
+    AlphaMode, HitResult, Image, PlotContextMenuAction, PlottingError, RenderedLayer,
+    StampedInteractiveLayers, source_over_straight_rgba,
 };
 
 #[cfg(feature = "3d")]
-use ruviz::core::{PickHit3D, RenderedImage3D};
+use ruviz::core::{PickHit3D, RenderStamp3D, RenderedImage3D};
 
 pub use iced;
 pub use ruviz;
@@ -62,6 +62,22 @@ pub enum Presentation {
     /// Enable pan, zoom, hover, selection, reset, and 3D camera interaction.
     #[default]
     Interactive,
+}
+
+/// When Iced uploads a newly rendered 2D image.
+///
+/// Both modes rasterize the plot on a worker and keep the previous image
+/// visible until the base and overlay allocations are ready.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum UploadMode {
+    /// Ask Iced to upload in the background. This keeps GPU waits off the UI
+    /// thread and works even if the widget is absent from the current view.
+    #[default]
+    Background,
+    /// Upload during the next widget redraw to reduce presentation latency.
+    /// This can block the UI while the renderer completes the transfer. Use
+    /// this for a visible, frequently changing plot after measuring frame times.
+    OnRedraw,
 }
 
 /// Iced layout policy for a plot widget.
@@ -204,7 +220,7 @@ enum MessageKind {
     Allocated2D {
         incarnation: StateIncarnation,
         request_id: ruviz::core::ScheduledRequestId,
-        layers: Option<StampedInteractiveLayers>,
+        layers: Option<Arc<StampedInteractiveLayers>>,
         allocations: Vec<(LayerRole, Result<image::Allocation, String>)>,
     },
     #[cfg(feature = "3d")]
@@ -219,17 +235,23 @@ enum MessageKind {
     Allocated3D {
         incarnation: StateIncarnation,
         request_id: ruviz::core::ScheduledRequestId,
-        rendered: Option<RenderedImage3D>,
+        stamp: RenderStamp3D,
+        size_px: (u32, u32),
         source_alpha: AlphaMode,
         allocation: Result<image::Allocation, String>,
     },
+    #[cfg(any(feature = "clipboard", feature = "file-dialog"))]
     ContextActionCompleted(Result<ContextActionCompletion, PlottingError>),
 }
 
+#[cfg(any(feature = "clipboard", feature = "file-dialog"))]
 #[derive(Clone, Copy, Debug)]
 enum ContextActionCompletion {
+    #[cfg(feature = "clipboard")]
     ImageCopied,
+    #[cfg(feature = "file-dialog")]
     ImageSaved,
+    #[cfg(feature = "file-dialog")]
     SaveCancelled,
 }
 
@@ -295,7 +317,9 @@ enum LayerUpload {
 /// Layered render output plus the Iced handles built for it off the UI thread.
 #[derive(Clone, Debug)]
 struct PreparedLayers {
-    layers: StampedInteractiveLayers,
+    // Share the payload across render, redraw and allocation messages. This
+    // also keeps a host application's message enum small on every input event.
+    layers: Arc<StampedInteractiveLayers>,
     base: LayerUpload,
     overlay: Option<LayerUpload>,
 }
@@ -303,17 +327,17 @@ struct PreparedLayers {
 /// Base and overlay images already presented, used to detect reusable layers.
 #[derive(Clone, Debug, Default)]
 struct PresentedLayerSources {
-    base: Option<(Arc<Image>, image::Allocation)>,
-    overlay: Option<(Arc<Image>, image::Allocation)>,
+    base: Option<(RenderedLayer, image::Allocation)>,
+    overlay: Option<(RenderedLayer, image::Allocation)>,
 }
 
 impl PresentedLayerSources {
     fn upload(
-        previous: Option<&(Arc<Image>, image::Allocation)>,
-        current: &Arc<Image>,
+        previous: Option<&(RenderedLayer, image::Allocation)>,
+        current: &RenderedLayer,
     ) -> LayerUpload {
         match previous {
-            Some((image, allocation)) if Arc::ptr_eq(image, current) => {
+            Some((image, allocation)) if image.same_buffer_as(current) => {
                 LayerUpload::Reuse(allocation.clone())
             }
             _ => LayerUpload::New(iced_handle(current)),
@@ -321,13 +345,13 @@ impl PresentedLayerSources {
     }
 
     fn plan(&self, layers: StampedInteractiveLayers) -> PreparedLayers {
-        let base = Self::upload(self.base.as_ref(), layers.base.image());
+        let base = Self::upload(self.base.as_ref(), &layers.base);
         let overlay = layers
             .overlay
             .as_ref()
-            .map(|overlay| Self::upload(self.overlay.as_ref(), overlay.image()));
+            .map(|overlay| Self::upload(self.overlay.as_ref(), overlay));
         PreparedLayers {
-            layers,
+            layers: Arc::new(layers),
             base,
             overlay,
         }
@@ -337,8 +361,50 @@ impl PresentedLayerSources {
 #[cfg(feature = "3d")]
 #[derive(Clone, Debug)]
 struct Rendered3DFrame {
-    rendered: RenderedImage3D,
+    stamp: RenderStamp3D,
+    size_px: (u32, u32),
+    source_alpha: AlphaMode,
     handle: image::Handle,
+}
+
+#[cfg(feature = "3d")]
+impl Rendered3DFrame {
+    fn new(rendered: RenderedImage3D) -> Self {
+        Self {
+            stamp: rendered.stamp,
+            size_px: (rendered.image.width, rendered.image.height),
+            source_alpha: rendered.image.alpha_mode(),
+            handle: iced_handle_owned(rendered.image),
+        }
+    }
+}
+
+/// A cheap, immutable snapshot of the exact image currently presented by Iced.
+///
+/// Capturing a snapshot shares its pixel buffers. Call [`Self::into_image`] on
+/// a worker or inside an Iced [`Task::perform`] to compose an owned RGBA image
+/// without blocking the UI. The snapshot remains valid after a redraw or plot
+/// replacement and includes any presented tooltip or selection overlay.
+#[derive(Clone, Debug)]
+pub struct PlotSnapshot {
+    source: ExportSource,
+    size_px: (u32, u32),
+}
+
+impl PlotSnapshot {
+    /// Physical pixel dimensions of the captured image.
+    pub const fn size_px(&self) -> (u32, u32) {
+        self.size_px
+    }
+
+    /// Compose the captured layers into a straight-alpha RGBA image.
+    ///
+    /// This allocates one full image and visits every pixel when an overlay
+    /// is present. It does not render the plot again.
+    pub fn into_image(self) -> Result<Image, PlottingError> {
+        let (width, height, pixels) = self.source.compose()?;
+        Ok(Image::from_straight_rgba(width, height, pixels))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -352,33 +418,22 @@ struct PresentedImage {
 }
 
 impl PresentedImage {
+    fn snapshot(&self) -> PlotSnapshot {
+        PlotSnapshot {
+            source: ExportSource {
+                base: self.handle().clone(),
+                overlay: self.overlay_handle().cloned(),
+            },
+            size_px: self.size_px,
+        }
+    }
+
     fn handle(&self) -> &image::Handle {
         self.allocation.handle()
     }
 
     fn overlay_handle(&self) -> Option<&image::Handle> {
         self.overlay.as_ref().map(image::Allocation::handle)
-    }
-
-    /// Capture the presented layers for export. Handle clones are cheap; the
-    /// per-pixel composite happens later, off the UI thread.
-    fn export_source(&self) -> Result<ExportSource, PlottingError> {
-        Ok(ExportSource {
-            base: straight_rgba_handle(self.handle())?,
-            overlay: self
-                .overlay_handle()
-                .map(straight_rgba_handle)
-                .transpose()?,
-        })
-    }
-}
-
-fn straight_rgba_handle(handle: &image::Handle) -> Result<image::Handle, PlottingError> {
-    match handle {
-        image::Handle::Rgba { .. } => Ok(handle.clone()),
-        _ => Err(PlottingError::RenderError(
-            "ruviz-iced presented an unexpected non-RGBA image handle".to_owned(),
-        )),
     }
 }
 
@@ -440,35 +495,41 @@ fn rgba_parts(handle: image::Handle) -> Result<(u32, u32, bytes::Bytes), Plottin
     }
 }
 
-/// Straight-alpha RGBA view of a retained ruviz image.
-///
-/// [`ruviz::core::Image`] is always straight alpha, so Iced can borrow its
-/// pixels directly instead of copying a full frame per redraw.
-struct ImagePixels(Arc<Image>);
+/// Keep a layer alive for Iced without copying its pixel buffer.
+struct LayerPixels(RenderedLayer);
 
-impl AsRef<[u8]> for ImagePixels {
+impl AsRef<[u8]> for LayerPixels {
     fn as_ref(&self) -> &[u8] {
-        &self.0.pixels
+        self.0.pixels()
     }
 }
 
-fn iced_handle(image: &Arc<Image>) -> image::Handle {
-    debug_assert_eq!(image.alpha_mode(), AlphaMode::Straight);
-    let (width, height) = (image.width, image.height);
+fn iced_handle(layer: &RenderedLayer) -> image::Handle {
+    // Iced expects straight RGBA. Opaque premultiplied pixels already have
+    // exactly those values. Scan alpha once on the worker for a new buffer,
+    // skipping even that scan when a straight view is available.
+    let source = if !layer.has_straight_view()
+        && layer
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[3] == 255)
+    {
+        layer.clone()
+    } else {
+        RenderedLayer::from_straight_image(Arc::clone(layer.image()))
+    };
     image::Handle::from_rgba(
-        width,
-        height,
-        bytes::Bytes::from_owner(ImagePixels(Arc::clone(image))),
+        layer.width(),
+        layer.height(),
+        bytes::Bytes::from_owner(LayerPixels(source)),
     )
 }
 
 /// Owned-pixel variant for producers that do not retain an [`Arc<Image>`].
 #[cfg(feature = "3d")]
-fn iced_handle_owned(image: &Image) -> (image::Handle, AlphaMode) {
-    let source_alpha = image.alpha_mode();
-    let rgba = image.pixels_in_alpha_mode(AlphaMode::Straight).into_owned();
-    (
-        image::Handle::from_rgba(image.width, image.height, rgba),
-        source_alpha,
-    )
+fn iced_handle_owned(image: Image) -> image::Handle {
+    debug_assert_eq!(image.alpha_mode(), AlphaMode::Straight);
+    image::Handle::from_rgba(image.width, image.height, image.pixels)
 }

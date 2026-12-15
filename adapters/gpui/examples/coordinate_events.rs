@@ -6,7 +6,7 @@ use gpui::{
 };
 use ruviz::{core::HitResult, plots::heatmap::HeatmapConfig, prelude::*};
 use ruviz_gpui::{PlotPointerEvent, RuvizPlot, plot_builder};
-use support::{application, exit_on_window_open_failure};
+use support::{application, open_example_window};
 
 struct CoordinateEventsDemo {
     plot: gpui::Entity<RuvizPlot>,
@@ -72,16 +72,14 @@ impl Render for CoordinateEventsDemo {
 fn main() {
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(900.0), px(640.0)), cx);
-        exit_on_window_open_failure(
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                |window, cx| cx.new(|cx| CoordinateEventsDemo::new(window, cx)),
-            ),
+        open_example_window(
+            cx,
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| CoordinateEventsDemo::new(window, cx)),
             "coordinate events",
         );
-        cx.activate(true);
     });
 }

@@ -55,7 +55,10 @@ impl eframe::App for MixedDashboard {
 fn main() -> eframe::Result {
     eframe::run_native(
         "ruviz egui mixed dashboard",
-        eframe::NativeOptions::default(),
+        eframe::NativeOptions {
+            renderer: eframe::Renderer::Glow,
+            ..Default::default()
+        },
         Box::new(|_| Ok(Box::<MixedDashboard>::default())),
     )
 }

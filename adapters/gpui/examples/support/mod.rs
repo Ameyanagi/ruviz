@@ -1,26 +1,19 @@
-use std::fmt::Display;
+use gpui::{App, Entity, Render, Window, WindowOptions};
 use std::time::Duration;
 
-#[cfg(target_os = "macos")]
-use std::rc::Rc;
-
-#[cfg(target_os = "macos")]
-pub fn application() -> gpui::Application {
-    gpui::Application::with_platform(Rc::new(gpui_macos::MacPlatform::new(false)))
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn application() -> gpui::Application {
     gpui_platform::application()
 }
 
-pub fn exit_on_window_open_failure<T, E>(result: Result<T, E>, example_name: &str) -> T
-where
-    E: Display,
-{
-    match result {
-        Ok(value) => value,
-        Err(err) => {
+pub fn open_example_window<V: Render + 'static>(
+    cx: &mut App,
+    options: WindowOptions,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+    example_name: &'static str,
+) {
+    let opening = cx.open_window(options, build);
+    cx.spawn(async move |cx| {
+        if let Err(err) = opening.await {
             eprintln!("{example_name} window could not open: {err}");
 
             #[cfg(target_os = "linux")]
@@ -39,7 +32,8 @@ where
 
             std::process::exit(1);
         }
-    }
+        cx.update(|cx| cx.activate(true));
+    }).detach();
 }
 
 #[allow(dead_code)]

@@ -301,6 +301,11 @@ pub(crate) fn convert_rgba_alpha_mode(pixels: &mut [u8], from: AlphaMode, to: Al
         (AlphaMode::Premultiplied, AlphaMode::Straight) => {
             for pixel in pixels.as_chunks_mut::<4>().0 {
                 let alpha = u32::from(pixel[3]);
+                // A typical plot has an opaque background. Unpremultiplication
+                // is the identity for these pixels, so skip all three divides.
+                if alpha == 255 {
+                    continue;
+                }
                 if alpha == 0 {
                     pixel[..3].fill(0);
                     continue;
@@ -334,6 +339,20 @@ mod tests {
 
         assert_eq!(image.pixels, vec![128, 64, 32, 128]);
         assert_eq!(image.alpha_mode(), AlphaMode::Straight);
+    }
+
+    #[test]
+    fn unpremultiplication_preserves_opaque_pixels_and_rounds_translucent_colors() {
+        let pixels = vec![
+            5, 101, 249, 255, 127, 63, 0, 254, 0, 0, 0, 0, 255, 0, 5, 255,
+        ];
+        let image = Image::from_premultiplied_rgba(4, 1, pixels);
+        assert_eq!(
+            image.pixels,
+            [
+                5, 101, 249, 255, 128, 63, 0, 254, 0, 0, 0, 0, 255, 0, 5, 255
+            ]
+        );
     }
 
     #[test]

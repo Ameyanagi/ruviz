@@ -45,12 +45,13 @@
 //!
 //! # Recommended Usage
 //!
-//! Add both crates to your application:
+//! Use GPUI 0.3 and Rust 1.100 or later:
 //!
 //! ```toml
 //! [dependencies]
-//! ruviz = "0.13.1"
-//! ruviz-gpui = "0.13.1"
+//! gpui = "0.3"
+//! ruviz = "0.15.2"
+//! ruviz-gpui = "0.15.2"
 //! ```
 //!
 //! Then build a normal `ruviz::Plot` or `PreparedPlot` and hand it to the GPUI
@@ -82,37 +83,29 @@ mod platform_impl {
     #[cfg(feature = "3d")]
     mod three_d;
 
+    #[cfg(all(feature = "gpu", target_os = "macos"))]
+    mod surface;
+    #[cfg(feature = "clipboard")]
     use arboard::{Clipboard, ImageData};
-    #[cfg(all(feature = "gpu", target_os = "macos"))]
-    use core_foundation::{
-        base::{CFType, TCFType},
-        boolean::CFBoolean,
-        dictionary::CFDictionary,
-        string::CFString,
-    };
-    #[cfg(all(feature = "gpu", target_os = "macos"))]
-    use core_video::pixel_buffer::{
-        CVPixelBuffer, CVPixelBufferKeys, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-    };
     use futures::{
         StreamExt,
         channel::mpsc::{UnboundedReceiver, unbounded},
-        executor::block_on,
     };
     use gpui::{
-        AnyElement, App, Bounds, ContentMask, Context, Corners, Entity, FocusHandle, Focusable,
+        AnyElement, App, Bounds, Context, Corners, Entity, FocusHandle, Focusable,
         InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, ObjectFit, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollWheelEvent,
+        MouseUpEvent, ObjectFit, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent,
         Task, Window, canvas, div, point, prelude::*, px, rgb, rgba, size,
     };
     use image::{Frame, ImageBuffer, Rgba};
-    #[cfg(all(feature = "gpu", target_os = "macos"))]
+    #[cfg(any(test, all(feature = "gpu", target_os = "macos")))]
+    use ruviz::core::AlphaMode;
     use ruviz::core::RenderedLayer;
     use ruviz::{
         axes::AxisScale,
         core::plot::Image as RuvizImage,
         core::{
-            AlphaMode, Annotation, AnnotationId, FramePacing, FrameStats, HitResult, ImageTarget,
+            Annotation, AnnotationId, FramePacing, FrameStats, HitResult, ImageTarget,
             InteractivePlotSession, InteractiveViewportSnapshot, PlotInputEvent, PlotResult,
             PlottingError, PreparedPlot, QualityPolicy, ReactiveSubscription, RenderTargetKind,
             Result, SurfaceCapability, SurfaceTarget, ViewportPoint, ViewportRect,
@@ -122,13 +115,14 @@ mod platform_impl {
     };
     use smallvec::smallvec;
     use std::{
-        borrow::Cow,
         sync::{
             Arc, Mutex,
             atomic::{AtomicBool, Ordering},
         },
         time::{Duration, Instant},
     };
+    #[cfg(all(feature = "gpu", target_os = "macos"))]
+    use surface::{Surface, SurfaceUploadState};
 
     use self::interaction::*;
     use self::pan::{PanLayer, paint_pan_layers};
@@ -305,9 +299,9 @@ mod platform_impl {
                 show_set_home_view: true,
                 show_go_to_home_view: true,
                 show_save_png: true,
-                show_copy_image: true,
-                show_copy_cursor_coordinates: true,
-                show_copy_visible_bounds: true,
+                show_copy_image: cfg!(feature = "clipboard"),
+                show_copy_cursor_coordinates: cfg!(feature = "clipboard"),
+                show_copy_visible_bounds: cfg!(feature = "clipboard"),
                 custom_items: Vec::new(),
             }
         }
@@ -490,6 +484,19 @@ mod platform_impl {
         }
     }
 
+    /// Identity of the core overlay behind the installed GPUI texture. Keep
+    /// only a weak reference so an obsolete full-size buffer can be released.
+    #[derive(Clone, Debug)]
+    struct OverlaySource(std::sync::Weak<RuvizImage>);
+
+    impl PartialEq for OverlaySource {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.ptr_eq(&other.0)
+        }
+    }
+
+    impl Eq for OverlaySource {}
+
     #[derive(Clone, Debug, Eq, PartialEq)]
     struct RenderRequest {
         size_px: (u32, u32),
@@ -497,6 +504,7 @@ mod platform_impl {
         time_bits: u64,
         presentation_mode: PresentationMode,
         presented_base_generation: Option<u64>,
+        presented_overlay: Option<OverlaySource>,
     }
 
     impl RenderRequest {
@@ -512,6 +520,7 @@ mod platform_impl {
                 time_bits: time_seconds.to_bits(),
                 presentation_mode,
                 presented_base_generation: None,
+                presented_overlay: None,
             }
         }
 
@@ -557,7 +566,7 @@ mod platform_impl {
     enum PrimaryFrame {
         Image(Arc<RenderImage>),
         #[cfg(all(feature = "gpu", target_os = "macos"))]
-        Surface(CVPixelBuffer),
+        Surface(Surface),
     }
 
     #[derive(Clone)]
@@ -617,6 +626,7 @@ mod platform_impl {
     }
 
     struct RenderedFrame {
+        stamp: ruviz::core::InteractiveRenderStamp,
         base_generation: u64,
         primary: Option<RenderedPrimary>,
         overlay: RenderedOverlay,
@@ -627,7 +637,7 @@ mod platform_impl {
 
     enum RenderedOverlay {
         Reuse,
-        Replace(Option<Arc<RenderImage>>),
+        Replace(Option<(OverlaySource, Arc<RenderImage>)>),
     }
 
     #[derive(Debug)]
@@ -962,20 +972,6 @@ mod platform_impl {
         axes: Option<PrimaryFrame>,
     }
 
-    #[cfg(all(feature = "gpu", target_os = "macos"))]
-    struct SurfaceUploadState {
-        pixel_buffer_options: CFDictionary<CFString, CFType>,
-    }
-
-    #[cfg(all(feature = "gpu", target_os = "macos"))]
-    impl Default for SurfaceUploadState {
-        fn default() -> Self {
-            Self {
-                pixel_buffer_options: make_surface_pixel_buffer_options(),
-            }
-        }
-    }
-
     /// GPUI view that renders a `ruviz` plot into a cached `RenderImage`.
     pub struct RuvizPlot {
         session: InteractivePlotSession,
@@ -986,7 +982,6 @@ mod platform_impl {
         presentation_clock: Arc<Mutex<PresentationClock>>,
         options: RuvizPlotOptions,
         cached_frame: Option<CachedFrame>,
-        retired_images: Vec<Arc<RenderImage>>,
         #[cfg(all(feature = "gpu", target_os = "macos"))]
         surface_upload: SurfaceUploadState,
         scheduler: RenderScheduler,
@@ -1049,7 +1044,6 @@ mod platform_impl {
                 presentation_clock: Arc::new(Mutex::new(PresentationClock::default())),
                 options,
                 cached_frame: None,
-                retired_images: Vec::new(),
                 #[cfg(all(feature = "gpu", target_os = "macos"))]
                 surface_upload: SurfaceUploadState::default(),
                 scheduler: RenderScheduler::default(),
@@ -1207,6 +1201,18 @@ mod platform_impl {
             }
         }
 
+        /// Metadata for the last installed image or surface, or `None` before
+        /// the first installation. Cached repaints keep the same generation.
+        pub fn displayed_frame_info(&self) -> Option<ruviz::core::DisplayedFrameInfo> {
+            let frame = self.cached_frame.as_ref()?;
+            let size = primary_size(&frame.primary);
+            Some(ruviz::core::DisplayedFrameInfo {
+                size_px: (size.width.into(), size.height.into()),
+                base_generation: frame.base_generation,
+                stats: frame.stats.clone(),
+            })
+        }
+
         pub fn frame_stats(&self) -> FrameStats {
             self.cached_frame
                 .as_ref()
@@ -1317,16 +1323,41 @@ mod platform_impl {
             Ok(())
         }
 
-        pub fn save_png(&mut self, window: &Window, _cx: &mut Context<Self>) -> PlotResult<()> {
+        /// Capture the visible plot and ask the host platform where to save it.
+        /// PNG encoding and file I/O run on GPUI's background executor.
+        pub fn save_png(&mut self, window: &Window, cx: &mut Context<Self>) -> PlotResult<()> {
             let image = self.capture_visible_view_image(window)?;
-            self.spawn_save_png_dialog(image)
+            let directory = std::env::current_dir()
+                .map_err(|err| PlottingError::SystemError(err.to_string()))?;
+            let dialog = cx.prompt_for_new_path(&directory, Some("gpui-plot.png"));
+            cx.background_executor()
+                .spawn(async move {
+                    match dialog.await {
+                        Ok(Ok(Some(path))) => {
+                            if let Err(err) = write_rgba_png_atomic(&path, &image) {
+                                eprintln!(
+                                    "ruviz-gpui: failed to export PNG to {}: {err}",
+                                    path.display()
+                                );
+                            }
+                        }
+                        Ok(Err(err)) => {
+                            eprintln!("ruviz-gpui: failed to choose PNG destination: {err}")
+                        }
+                        Ok(Ok(None)) | Err(_) => {}
+                    }
+                })
+                .detach();
+            Ok(())
         }
 
+        #[cfg(feature = "clipboard")]
         pub fn copy_image(&mut self, window: &Window, _cx: &mut Context<Self>) -> PlotResult<()> {
             let image = self.capture_visible_view_image(window)?;
             self.copy_image_to_clipboard(&image)
         }
 
+        #[cfg(feature = "clipboard")]
         pub fn copy_cursor_coordinates(&self) -> PlotResult<()> {
             let cursor_position_px = self.current_cursor_position_px().ok_or_else(|| {
                 PlottingError::InvalidInput(
@@ -1337,6 +1368,7 @@ mod platform_impl {
             self.copy_cursor_coordinates_at(cursor_position_px)
         }
 
+        #[cfg(feature = "clipboard")]
         pub(crate) fn copy_cursor_coordinates_at(
             &self,
             cursor_position_px: ViewportPoint,
@@ -1355,6 +1387,7 @@ mod platform_impl {
             ))
         }
 
+        #[cfg(feature = "clipboard")]
         pub fn copy_visible_bounds(&self) -> PlotResult<()> {
             let snapshot = self.session.viewport_snapshot()?;
             self.copy_text_to_clipboard(&format!(
@@ -1509,33 +1542,30 @@ mod platform_impl {
                             .get_bounds(bounds, primary_size(&image.primary));
                         if let Some(preview) = image.preview {
                             paint_pan_layers(fitted_bounds, preview, |layer, placement, mask| {
-                                window.with_content_mask(
-                                    Some(ContentMask { bounds: mask }),
-                                    |window| match layer {
-                                        PanLayer::Anchor => paint_primary(
-                                            window,
-                                            placement,
-                                            image.axes.as_ref().unwrap_or(&image.primary),
-                                        ),
-                                        PanLayer::Content => {
-                                            paint_primary(window, placement, &image.primary)
-                                        }
-                                        PanLayer::Background(color) => {
-                                            window.paint_quad(gpui::fill(
-                                                placement,
-                                                rgba(u32::from_be_bytes([
-                                                    color.r, color.g, color.b, color.a,
-                                                ])),
-                                            ))
-                                        }
-                                    },
-                                );
+                                match layer {
+                                    PanLayer::Anchor => paint_primary(
+                                        window,
+                                        mask,
+                                        placement,
+                                        image.axes.as_ref().unwrap_or(&image.primary),
+                                    ),
+                                    PanLayer::Content => {
+                                        paint_primary(window, mask, placement, &image.primary)
+                                    }
+                                    PanLayer::Background(color) => window.paint_quad(gpui::fill(
+                                        mask,
+                                        rgba(u32::from_be_bytes([
+                                            color.r, color.g, color.b, color.a,
+                                        ])),
+                                    )),
+                                }
                             });
                             return;
                         }
-                        paint_primary(window, fitted_bounds, &image.primary);
+                        paint_primary(window, bounds, fitted_bounds, &image.primary);
                         if let Some(overlay_image) = image.overlay_image {
                             let _ = window.paint_image(
+                                bounds,
                                 fitted_bounds,
                                 Corners::default(),
                                 overlay_image,
@@ -1630,12 +1660,12 @@ mod platform_impl {
                         });
                     }
                 })
-                .on_scroll_wheel({
+                .on_scroll({
                     let entity = entity.clone();
                     move |event, _, cx| {
                         entity.update(cx, |view, cx| {
-                            if let Err(err) = view.handle_scroll_wheel(event, cx) {
-                                log_interaction_error("scroll handling", &err);
+                            if view.handle_scroll_wheel(event, cx) {
+                                cx.stop_propagation();
                             }
                         });
                     }
@@ -1679,31 +1709,35 @@ mod platform_impl {
         match primary {
             PrimaryFrame::Image(image) => image.size(0),
             #[cfg(all(feature = "gpu", target_os = "macos"))]
-            PrimaryFrame::Surface(surface) => {
-                size(surface.get_width().into(), surface.get_height().into())
-            }
+            PrimaryFrame::Surface(surface) => size(
+                objc2_core_video::CVPixelBufferGetWidth(surface).into(),
+                objc2_core_video::CVPixelBufferGetHeight(surface).into(),
+            ),
         }
     }
 
-    fn paint_primary(window: &mut Window, bounds: Bounds<Pixels>, primary: &PrimaryFrame) {
+    fn paint_primary(
+        window: &mut Window,
+        clip: Bounds<Pixels>,
+        placement: Bounds<Pixels>,
+        primary: &PrimaryFrame,
+    ) {
         match primary {
             PrimaryFrame::Image(image) => {
-                let _ = window.paint_image(bounds, Corners::default(), Arc::clone(image), 0, false);
+                let _ = window.paint_image(
+                    clip,
+                    placement,
+                    Corners::default(),
+                    Arc::clone(image),
+                    0,
+                    false,
+                );
             }
             #[cfg(all(feature = "gpu", target_os = "macos"))]
             PrimaryFrame::Surface(surface) => {
-                // `gpui` 0.2.2 from crates.io uses core-video 0.4, while the
-                // workspace GPUI patch uses core-video 0.5 like this crate.
-                // Both wrappers own the same Core Foundation object, but their
-                // Rust types are intentionally distinct. Borrow the raw CF
-                // object under the get rule so GPUI's inferred wrapper receives
-                // its own retain; the ruviz wrapper can then drop independently.
-                // SAFETY: both wrapper versions use the same non-null
-                // CVPixelBufferRef ABI, and the get rule balances the target
-                // wrapper's eventual release.
-                let gpui_surface =
-                    unsafe { TCFType::wrap_under_get_rule(surface.as_CFTypeRef() as _) };
-                window.paint_surface(bounds, gpui_surface);
+                window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+                    window.paint_surface(placement, surface.clone());
+                });
             }
         }
     }
@@ -2062,6 +2096,24 @@ mod platform_impl {
         }
 
         #[test]
+        fn owned_upload_swizzles_the_original_allocation() {
+            let image = RuvizImage::new(1, 1, vec![20, 40, 60, 128]);
+            let ptr = image.pixels.as_ptr();
+            let render = render_image_from_ruviz(image);
+            let bytes = render.as_bytes(0).unwrap();
+            assert_eq!(bytes.as_ptr(), ptr);
+            assert_eq!(bytes, &[60, 40, 20, 128]);
+        }
+
+        #[test]
+        fn hybrid_upload_does_not_retain_an_extra_straight_layer() {
+            let layer = RenderedLayer::from_premultiplied_pixels(1, 1, vec![64, 32, 16, 128]);
+            let render = render_image_from_layer(&layer);
+            assert_eq!(render.as_bytes(0).unwrap(), &[32, 64, 128, 128]);
+            assert!(!layer.has_straight_view());
+        }
+
+        #[test]
         fn test_render_image_to_ruviz_round_trips_pixels() {
             let original = ruviz::core::plot::Image::new(2, 1, vec![1, 2, 3, 255, 10, 20, 30, 128]);
             let render = render_image_from_ruviz(original.clone());
@@ -2091,11 +2143,11 @@ mod platform_impl {
             let source = [255, 0, 0, 128];
 
             let mut transparent = [0, 0, 255, 0];
-            blend_rgba_into_rgba(&source, &mut transparent);
+            blend_straight_pixels(&source, &mut transparent);
             assert_eq!(transparent, [255, 0, 0, 128]);
 
             let mut translucent = [0, 0, 255, 128];
-            blend_rgba_into_rgba(&source, &mut translucent);
+            blend_straight_pixels(&source, &mut translucent);
             assert_eq!(translucent, [170, 0, 85, 192]);
         }
 
@@ -2110,7 +2162,7 @@ mod platform_impl {
             let base = ruviz::core::plot::Image::new(1, 1, vec![20, 40, 60, 255]);
             let overlay = ruviz::core::plot::Image::new(1, 1, vec![200, 100, 50, 128]);
             let mut expected = base.pixels.clone();
-            blend_rgba_into_rgba(&overlay.pixels, &mut expected);
+            blend_straight_pixels(&overlay.pixels, &mut expected);
 
             let view = RuvizPlot {
                 session,
@@ -2129,7 +2181,6 @@ mod platform_impl {
                     target: RenderTargetKind::Surface,
                     view: None,
                 }),
-                retired_images: Vec::new(),
                 #[cfg(all(feature = "gpu", target_os = "macos"))]
                 surface_upload: SurfaceUploadState::default(),
                 scheduler: RenderScheduler::default(),
@@ -2148,7 +2199,7 @@ mod platform_impl {
             };
 
             let captured = view
-                .capture_visible_view_image_from_cache()
+                .export_image()
                 .expect("cached frame should provide a visible image");
             assert_eq!(captured.width, 1);
             assert_eq!(captured.height, 1);
@@ -2178,6 +2229,97 @@ mod platform_impl {
                 resolve_presentation_mode(PresentationMode::SurfaceExperimental),
                 PresentationMode::Image
             );
+        }
+
+        #[test]
+        fn image_mode_reuses_base_for_overlay_and_clears_it_without_recompositing() {
+            let plot: Plot = Plot::new().line(&[0.0, 1.0], &[0.0, 1.0]).into();
+            let session = plot.prepare_interactive();
+            let request = RenderRequest::new((320, 240), 1.0, 0.0, PresentationMode::Image);
+            let first = render_frame_from_session(session.clone(), request.clone()).unwrap();
+            assert!(first.primary.is_some());
+            let request = request.with_presented_base_generation(Some(first.base_generation));
+            session.apply_input(PlotInputEvent::ShowTooltip {
+                content: "active".into(),
+                position_px: ViewportPoint::new(60.0, 30.0),
+            });
+            let hover = render_frame_from_session(session.clone(), request.clone()).unwrap();
+            assert!(hover.primary.is_none());
+            assert!(matches!(hover.overlay, RenderedOverlay::Replace(Some(_))));
+            session.apply_input(PlotInputEvent::HideTooltip);
+            let exit = render_frame_from_session(session, request).unwrap();
+            assert!(exit.primary.is_none());
+            assert!(matches!(exit.overlay, RenderedOverlay::Replace(None)));
+        }
+
+        #[test]
+        fn live_base_updates_reuse_the_installed_overlay_only() {
+            let y = Observable::new(vec![0.1, 0.9]);
+            let plot: Plot = Plot::new()
+                .line_source(vec![0.0, 1.0], y.clone())
+                .xlim(0.0, 1.0)
+                .ylim(0.0, 1.0)
+                .into();
+            let session = plot.prepare_interactive();
+            let mark = session.add_annotation(Annotation::vline(0.25)).unwrap();
+            let mut request = RenderRequest::new((320, 240), 1.0, 0.0, PresentationMode::Image);
+            let first = render_frame_from_session(session.clone(), request.clone()).unwrap();
+            let RenderedOverlay::Replace(Some((source, _))) = first.overlay else {
+                panic!("expected the first annotation texture")
+            };
+            request.presented_overlay = Some(source);
+            request.presented_base_generation = Some(first.base_generation);
+            y.set(vec![0.5, 0.8]);
+            let next = render_frame_from_session(session.clone(), request.clone()).unwrap();
+            assert!(next.primary.is_some());
+            assert!(matches!(next.overlay, RenderedOverlay::Reuse));
+            request.presented_base_generation = Some(next.base_generation);
+
+            // A skipped render has updated the core cache without replacing
+            // the GPUI texture. A clean core layer still needs an upload.
+            session
+                .update_annotation(mark, Annotation::vline(0.75))
+                .unwrap();
+            let _skipped = render_frame_from_session(session.clone(), request.clone()).unwrap();
+            let retry = render_frame_from_session(session, request).unwrap();
+            assert!(matches!(retry.overlay, RenderedOverlay::Replace(Some(_))));
+        }
+
+        #[test]
+        fn installation_rechecks_the_view_after_worker_completion() {
+            let app = TestAppContext::single();
+            app.update(|cx| {
+                let plot: Plot = Plot::new().line(&[0.0, 1.0], &[0.0, 1.0]).into();
+                let entity = cx.new(|cx| {
+                    RuvizPlot::from_options_impl(
+                        plot,
+                        RuvizPlotOptions::default(),
+                        None,
+                        PlotPointerEventHandlers::default(),
+                        cx,
+                    )
+                });
+                entity.update(cx, |view, cx| {
+                    let request = RenderRequest::new((320, 240), 1.0, 0.0, PresentationMode::Image);
+                    let scheduled = view.scheduler.schedule(request.clone()).unwrap();
+                    view.scheduler.start(scheduled.clone());
+                    let frame =
+                        render_frame_from_session(view.session.clone(), request.clone()).unwrap();
+                    view.session.invalidate();
+                    view.finish_render(scheduled, Ok(frame), cx);
+                    assert!(view.displayed_frame_info().is_none());
+                    assert!(view.scheduler.in_flight.is_none());
+                    assert!(view.should_start_render(&request));
+
+                    synchronize_test_frame(view, request);
+                    let info = view.displayed_frame_info().unwrap();
+                    assert_eq!(info.size_px, (320, 240));
+                    assert_eq!(
+                        Some(info.base_generation),
+                        view.session.displayed_frame_generation()
+                    );
+                });
+            });
         }
 
         #[test]
@@ -3087,6 +3229,34 @@ mod platform_impl {
         }
 
         #[test]
+        fn reactive_watcher_does_not_keep_a_removed_plot_alive() {
+            let mut app = TestAppContext::single();
+            let (_, cx) = app.add_window_view(|_, _| gpui::EmptyView);
+            let y = Observable::new(vec![0.0, 1.0]);
+            let weak = cx.update(|window, cx| {
+                let plot: Plot = Plot::new().line_source(vec![0.0, 1.0], y.clone()).into();
+                let entity = cx.new(|cx| {
+                    RuvizPlot::from_options_impl(
+                        plot,
+                        RuvizPlotOptions::default(),
+                        None,
+                        PlotPointerEventHandlers::default(),
+                        cx,
+                    )
+                });
+                entity.update(cx, |view, cx| {
+                    view.ensure_reactive_watcher(entity.clone(), window, cx);
+                    assert!(view.reactive_watcher.is_some());
+                });
+                entity.downgrade()
+            });
+            cx.run_until_parked();
+            assert!(weak.upgrade().is_none());
+            y.set(vec![2.0, 3.0]);
+            cx.run_until_parked();
+        }
+
+        #[test]
         fn test_bind_reactive_session_coalesces_notifications() {
             let y = Observable::new(vec![0.0, 1.0, 4.0]);
             let plot: Plot = Plot::new()
@@ -3197,7 +3367,6 @@ mod platform_impl {
                     assert_ne!(snapshot.visible_bounds, custom_view);
                     assert_eq!(snapshot.selected_count, 0);
                     assert!(view.cached_frame.is_some());
-                    assert!(view.retired_images.is_empty());
                     assert!(view.last_layout.is_none());
                     assert_eq!(view.interaction_state, InteractionState::default());
                     assert_eq!(view.scheduler.latest_requested_generation, 8);
@@ -3875,7 +4044,6 @@ mod platform_impl {
                 presentation_clock: Arc::new(Mutex::new(PresentationClock::default())),
                 options: RuvizPlotOptions::default(),
                 cached_frame: Some(cached_frame),
-                retired_images: Vec::new(),
                 #[cfg(all(feature = "gpu", target_os = "macos"))]
                 surface_upload: SurfaceUploadState::default(),
                 scheduler: RenderScheduler::default(),
@@ -3914,7 +4082,6 @@ mod platform_impl {
             view.replace_session(replacement_session);
 
             assert!(view.cached_frame.is_some());
-            assert!(view.retired_images.is_empty());
             assert!(view.last_layout.is_none());
             assert_eq!(view.interaction_state.active_drag, ActiveDrag::None);
             assert!(view.interaction_state.last_pointer_px.is_none());
@@ -4080,15 +4247,17 @@ mod platform_impl {
                         cx,
                     )
                     .expect("static right release should be a no-op");
-                    view.handle_scroll_wheel(
-                        &ScrollWheelEvent {
-                            position,
-                            delta: ScrollDelta::Pixels(point(px(0.0), px(-20.0))),
-                            ..Default::default()
-                        },
-                        cx,
-                    )
-                    .expect("static scroll should be a no-op");
+                    assert!(
+                        !view.handle_scroll_wheel(
+                            &ScrollEvent {
+                                position,
+                                delta: ScrollDelta::Pixels(point(px(0.0), px(-20.0))),
+                                ..Default::default()
+                            },
+                            cx,
+                        ),
+                        "static scroll should be a no-op"
+                    );
                     view.handle_hover_change(false, cx);
 
                     for keystroke in [
@@ -4098,7 +4267,7 @@ mod platform_impl {
                             key_char: None,
                         },
                         gpui::Keystroke {
-                            modifiers: Modifiers::secondary_key(),
+                            modifiers: Modifiers::secondary_key(cx),
                             key: "s".to_string(),
                             key_char: None,
                         },
@@ -4162,7 +4331,6 @@ mod platform_impl {
                 presentation_clock: Arc::new(Mutex::new(PresentationClock::default())),
                 options: RuvizPlotOptions::default(),
                 cached_frame: None,
-                retired_images: Vec::new(),
                 #[cfg(all(feature = "gpu", target_os = "macos"))]
                 surface_upload: SurfaceUploadState::default(),
                 scheduler: RenderScheduler::default(),
@@ -4180,33 +4348,35 @@ mod platform_impl {
                 pointer_event_handlers: PlotPointerEventHandlers::default(),
             };
 
-            let save = KeyDownEvent {
-                keystroke: gpui::Keystroke {
-                    modifiers: Modifiers::secondary_key(),
-                    key: "s".to_string(),
-                    key_char: None,
-                },
-                is_held: false,
-                prefer_character_input: false,
-            };
-            let copy = KeyDownEvent {
-                keystroke: gpui::Keystroke {
-                    modifiers: Modifiers::secondary_key(),
-                    key: "c".to_string(),
-                    key_char: None,
-                },
-                is_held: false,
-                prefer_character_input: false,
-            };
+            TestAppContext::single().read(|cx| {
+                let save = KeyDownEvent {
+                    keystroke: gpui::Keystroke {
+                        modifiers: Modifiers::secondary_key(cx),
+                        key: "s".to_string(),
+                        key_char: None,
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                let copy = KeyDownEvent {
+                    keystroke: gpui::Keystroke {
+                        modifiers: Modifiers::secondary_key(cx),
+                        key: "c".to_string(),
+                        key_char: None,
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                };
 
-            assert_eq!(
-                view.builtin_shortcut_action_for_keystroke(&save),
-                Some(BuiltinContextMenuAction::SavePng)
-            );
-            assert_eq!(
-                view.builtin_shortcut_action_for_keystroke(&copy),
-                Some(BuiltinContextMenuAction::CopyImage)
-            );
+                assert_eq!(
+                    view.builtin_shortcut_action_for_keystroke(&save, cx),
+                    Some(BuiltinContextMenuAction::SavePng)
+                );
+                assert_eq!(
+                    view.builtin_shortcut_action_for_keystroke(&copy, cx),
+                    cfg!(feature = "clipboard").then_some(BuiltinContextMenuAction::CopyImage)
+                );
+            });
         }
 
         #[test]
@@ -4800,9 +4970,7 @@ mod platform_impl {
             match (a, b) {
                 (PrimaryFrame::Image(a), PrimaryFrame::Image(b)) => Arc::ptr_eq(a, b),
                 #[cfg(all(feature = "gpu", target_os = "macos"))]
-                (PrimaryFrame::Surface(a), PrimaryFrame::Surface(b)) => {
-                    a.as_CFTypeRef() == b.as_CFTypeRef()
-                }
+                (PrimaryFrame::Surface(a), PrimaryFrame::Surface(b)) => std::ptr::eq(&**a, &**b),
                 #[cfg(all(feature = "gpu", target_os = "macos"))]
                 _ => false,
             }
@@ -4911,7 +5079,7 @@ mod platform_impl {
                 component_bounds,
             );
             cx.update(|app| {
-                view.update(app, |view, cx| {
+                view.update(app, |view, _| {
                     let frame_view = frame_view_from_session(&view.session)
                         .expect("a rendered session has a view");
                     view.cached_frame
@@ -4925,7 +5093,7 @@ mod platform_impl {
                     };
 
                     // No drag: no anchor, the frame paints itself.
-                    view.update_pan_anchor(cx);
+                    view.update_pan_anchor();
                     assert!(view.pan_anchor.is_none());
                     assert!(view.pan_paint().expect("frame").axes.is_none());
 
@@ -4938,7 +5106,7 @@ mod platform_impl {
                         crossed_threshold: true,
                         click_eligible: false,
                     };
-                    view.update_pan_anchor(cx);
+                    view.update_pan_anchor();
                     let anchor_primary =
                         view.cached_frame.as_ref().expect("cached").primary.clone();
                     assert!(anchor_primary_is(view, &anchor_primary));
@@ -4963,7 +5131,7 @@ mod platform_impl {
                         .expect("render succeeds");
                     view.replace_cached_frame(request, frame);
                     view.update_layout(component_bounds, (300, 300));
-                    view.update_pan_anchor(cx);
+                    view.update_pan_anchor();
                     assert!(
                         anchor_primary_is(view, &anchor_primary),
                         "the anchor is kept"
@@ -4991,15 +5159,10 @@ mod platform_impl {
                         same_primary(&paint.primary, &expected),
                         "content comes from the fresh raster when it fits the anchor's plot area"
                     );
-                    assert!(
-                        view.retired_images.is_empty(),
-                        "the anchor's image is not retired while it paints"
-                    );
-
                     // Release: the frame on screen shows the pending view, so
-                    // the anchor is dropped and its image retired.
+                    // the anchor is dropped.
                     view.reset_pointer_state();
-                    view.update_pan_anchor(cx);
+                    view.update_pan_anchor();
                     assert!(view.pan_anchor.is_none());
                     assert!(view.pan_paint().expect("frame").axes.is_none());
                 });
@@ -5126,15 +5289,17 @@ mod platform_impl {
                         crossed_threshold: false,
                         click_eligible: true,
                     };
-                    view.handle_scroll_wheel(
-                        &ScrollWheelEvent {
-                            position: anchor_window,
-                            delta: ScrollDelta::Pixels(point(px(0.0), px(-20.0))),
-                            ..Default::default()
-                        },
-                        cx,
-                    )
-                    .expect("scroll zoom should succeed");
+                    assert!(
+                        view.handle_scroll_wheel(
+                            &ScrollEvent {
+                                position: anchor_window,
+                                delta: ScrollDelta::Pixels(point(px(0.0), px(-20.0))),
+                                ..Default::default()
+                            },
+                            cx,
+                        ),
+                        "scroll zoom should succeed"
+                    );
                     assert!(matches!(
                         view.interaction_state.active_drag,
                         ActiveDrag::LeftPan {
@@ -5573,15 +5738,17 @@ mod platform_impl {
                         cx,
                     )
                     .expect("entity A hover should succeed");
-                    view.handle_scroll_wheel(
-                        &ScrollWheelEvent {
-                            position: a_position,
-                            delta: ScrollDelta::Pixels(point(px(0.0), px(-20.0))),
-                            ..Default::default()
-                        },
-                        cx,
-                    )
-                    .expect("entity A scroll should succeed");
+                    assert!(
+                        view.handle_scroll_wheel(
+                            &ScrollEvent {
+                                position: a_position,
+                                delta: ScrollDelta::Pixels(point(px(0.0), px(-20.0))),
+                                ..Default::default()
+                            },
+                            cx,
+                        ),
+                        "entity A scroll should succeed"
+                    );
                     assert!(view.interaction_state.last_pointer_px.is_some());
                     assert!(view.session.dirty_domains().data);
                     assert!(view.session.dirty_domains().overlay);
@@ -5827,110 +5994,6 @@ mod platform_impl {
             assert_eq!(
                 active_backend_for_frame(&frame),
                 ActiveBackend::HybridFallback
-            );
-        }
-
-        #[cfg(all(feature = "gpu", target_os = "macos"))]
-        fn straight_layer(image: ruviz::core::plot::Image) -> RenderedLayer {
-            RenderedLayer::from_straight_image(Arc::new(image))
-        }
-
-        #[cfg(all(feature = "gpu", target_os = "macos"))]
-        #[test]
-        fn test_active_backend_reports_fast_path_for_surface_backed_frames() {
-            let mut upload = SurfaceUploadState::default();
-            let surface = upload
-                .update(
-                    None,
-                    &straight_layer(ruviz::core::plot::Image::new(
-                        2,
-                        2,
-                        vec![
-                            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
-                        ],
-                    )),
-                )
-                .expect("surface upload should succeed");
-            let frame = CachedFrame {
-                request: RenderRequest::new((320, 240), 1.0, 0.0, PresentationMode::Hybrid),
-                base_generation: 0,
-                primary: PrimaryFrame::Surface(surface),
-                overlay_image: None,
-                stats: FrameStats::default(),
-                target: RenderTargetKind::Surface,
-                view: None,
-            };
-
-            assert_eq!(
-                active_backend_for_frame(&frame),
-                ActiveBackend::HybridFastPath
-            );
-        }
-
-        #[cfg(all(feature = "gpu", target_os = "macos"))]
-        #[test]
-        fn test_surface_upload_reuses_pixel_buffer_when_size_is_stable() {
-            let mut upload = SurfaceUploadState::default();
-            let first = upload
-                .update(
-                    None,
-                    &straight_layer(ruviz::core::plot::Image::new(
-                        2,
-                        1,
-                        vec![1, 2, 3, 255, 4, 5, 6, 255],
-                    )),
-                )
-                .expect("first surface upload should succeed");
-            let reused = upload
-                .update(
-                    Some(&first),
-                    &straight_layer(ruviz::core::plot::Image::new(
-                        2,
-                        1,
-                        vec![10, 20, 30, 255, 40, 50, 60, 255],
-                    )),
-                )
-                .expect("second surface upload should succeed");
-
-            assert_eq!(first, reused);
-            assert_eq!(reused.get_width(), 2);
-            assert_eq!(reused.get_height(), 1);
-            assert_eq!(
-                reused.get_pixel_format(),
-                kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-            );
-            assert!(reused.is_planar());
-            assert_eq!(reused.get_plane_count(), 2);
-        }
-
-        #[cfg(all(feature = "gpu", target_os = "macos"))]
-        #[test]
-        fn test_get_rule_bridge_retains_pixel_buffer_after_source_drop() {
-            let mut upload = SurfaceUploadState::default();
-            let retained: CVPixelBuffer = {
-                let source = upload
-                    .update(
-                        None,
-                        &straight_layer(ruviz::core::plot::Image::new(
-                            2,
-                            2,
-                            vec![
-                                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
-                            ],
-                        )),
-                    )
-                    .expect("surface upload should succeed");
-
-                // Exercise the same erased Core Foundation get-rule bridge used
-                // when GPUI resolves a different core-video wrapper version.
-                unsafe { TCFType::wrap_under_get_rule(source.as_CFTypeRef() as _) }
-            };
-
-            assert_eq!(retained.get_width(), 2);
-            assert_eq!(retained.get_height(), 2);
-            assert_eq!(
-                retained.get_pixel_format(),
-                kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
             );
         }
     }

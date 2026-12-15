@@ -14,15 +14,10 @@ The repository holds **three independent Cargo workspaces**, not one.
 | `adapters/gpui` (`ruviz-gpui`) | **its own** | Native GPUI adapter. Listed in the root `exclude`. |
 | `adapters/gui` | **its own** | Virtual workspace for the egui, Iced, and Slint adapters. Listed in the root `exclude`. |
 
-`adapters/gpui` is split out on purpose. It needs a `[patch.crates-io]`
-override pinning `gpui` to a zed monorepo git revision, and `[patch]` is
-**workspace-scoped**: `default-members` does not exempt it, so while the adapter
-was a root member that pin applied to every cargo invocation in the repository —
-`cargo check -p ruviz` included. The root lockfile carried 38 `git+` entries from
-six repositories (zed, zed's wgpu fork, zed's font-kit, scap, xim-rs, proptest)
-and resolved two separate wgpu builds, and roughly 22 CI jobs paid for it on a
-cold cache. With the split the root workspace resolves **entirely from
-crates.io**.
+GPUI 0.3 and its platform backends come from crates.io. A separate workspace
+keeps their dependency graph and newer compiler requirement isolated from
+the core and bindings. The GPUI adapter uses Rust 1.100 or later. The core
+and the other native adapters retain their Rust 1.92 minimum.
 
 Consequences for day-to-day work:
 
@@ -37,13 +32,11 @@ Consequences for day-to-day work:
   `path = "../.."`. A path dependency may cross a workspace boundary, so the
   adapter still builds against unpublished core changes.
 
-`scripts/verify_packaged_crates.py` is the mechanism that keeps this from
-drifting. Before it packages anything it asserts that `adapters/gpui` is
-absent from the root `members` and present in the root `exclude`, that the root
-declares no `[patch]` table at all, that **no package in the root lockfile has a
-`git+` source**, that the adapter declares its own `[workspace]`, and that every
-git dependency in the adapter names the same zed repository and revision as its
-`[patch.crates-io]` pin.
+`scripts/verify_packaged_crates.py` checks workspace isolation, registry
+sources in both the core and GPUI lockfiles, and the GPUI requirements in
+the source and packaged manifests. It builds an external consumer to check
+that the published interface resolves one compatible GPUI 0.3 release
+without the adapter's test features.
 
 ## Core Components
 

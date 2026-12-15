@@ -128,7 +128,7 @@ class WorkflowContractTests(unittest.TestCase):
             "--examples --all-features --locked",
             "cargo doc --manifest-path adapters/gui/Cargo.toml",
             "Native GUI Adapter MSRV (1.92)",
-            "GPUI MSRV (1.92)",
+            "GPUI MSRV (1.100)",
             # rust-cache hashes each workspace's manifests and lockfiles.
             "uses: Swatinem/rust-cache@",
             "adapters/gui -> target",

@@ -11,6 +11,23 @@ use std::{
     sync::Arc,
 };
 
+/// Metadata for the last installed 2D image or surface, available without
+/// exporting pixels or querying a possibly newer session snapshot.
+///
+/// A redraw can reuse the whole frame. An overlay update can advance
+/// [`FrameStats::frame_count`](super::FrameStats::frame_count) while keeping
+/// the same base. Both counters are local to the originating plot session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DisplayedFrameInfo {
+    /// Actual dimensions of the backing image in physical pixels.
+    pub size_px: (u32, u32),
+    /// Changes when the base image is rebuilt, including incremental updates.
+    pub base_generation: u64,
+    /// Core rendering statistics for the installed frame, excluding upload
+    /// and native presentation time.
+    pub stats: super::FrameStats,
+}
+
 /// Converts a 2D plot value into the retained session used by GUI adapters.
 ///
 /// This is implemented for [`Plot`], every builder implementing [`IntoPlot`],
@@ -358,6 +375,13 @@ impl<T> LatestRequestScheduler<T> {
         self.in_flight.is_none()
     }
 
+    /// Whether this request still owns the active slot. A multi-stage
+    /// adapter can validate a render before starting the upload and release
+    /// the slot with [`Self::complete`] only after that upload finishes.
+    pub fn is_in_flight(&self, id: &ScheduledRequestId) -> bool {
+        self.in_flight.as_ref() == Some(id)
+    }
+
     /// Cancel pending work and begin a new scheduler incarnation.
     ///
     /// A worker cancelled by this reset may still complete later. Rotating the
@@ -404,7 +428,7 @@ impl<T> LatestRequestScheduler<T> {
     /// Returns `None` for a stale or duplicate completion. The returned `next`
     /// request has already become the in-flight request.
     pub fn complete(&mut self, id: ScheduledRequestId) -> Option<RequestCompletion<T>> {
-        if self.in_flight.as_ref() != Some(&id) {
+        if !self.is_in_flight(&id) {
             return None;
         }
         self.in_flight = None;
@@ -459,6 +483,7 @@ mod tests {
         assert!(scheduler.request("b").is_none());
         assert!(scheduler.request("c").is_none());
         assert_eq!(scheduler.dropped_requests(), 1);
+        assert!(scheduler.is_in_flight(&first.id()));
 
         let completion = scheduler
             .complete(first.id())
@@ -466,6 +491,8 @@ mod tests {
         assert!(!completion.install);
         let newest = completion.next.expect("newest request starts next");
         assert_eq!(newest.request(), &"c");
+        assert!(!scheduler.is_in_flight(&first.id()));
+        assert!(scheduler.is_in_flight(&newest.id()));
 
         let completion = scheduler
             .complete(newest.id())

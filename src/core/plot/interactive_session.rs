@@ -70,6 +70,7 @@ type ChangeCallback = Arc<dyn Fn(InteractiveChangeRevision) + Send + Sync + 'sta
 struct ChangeHubState {
     next_subscription_id: u64,
     revision: InteractiveChangeRevision,
+    last_host_change: Option<InteractiveChangeRevision>,
     exhausted: bool,
     dispatching: bool,
     pending: VecDeque<PendingChange>,
@@ -89,6 +90,7 @@ impl Default for ChangeHubState {
                 era: 0,
                 sequence: 0,
             },
+            last_host_change: None,
             exhausted: false,
             dispatching: false,
             pending: VecDeque::new(),
@@ -142,6 +144,14 @@ impl ChangeHub {
     }
 
     fn notify(&self) -> InteractiveChangeRevision {
+        self.enqueue_change(false)
+    }
+
+    fn notify_reactive(&self) -> InteractiveChangeRevision {
+        self.enqueue_change(true)
+    }
+
+    fn enqueue_change(&self, reactive: bool) -> InteractiveChangeRevision {
         let (revision, should_dispatch) = {
             let mut state = lock_recover(&self.state);
             let Some(revision) = state.revision.checked_next() else {
@@ -149,6 +159,9 @@ impl ChangeHub {
                 return state.revision;
             };
             state.revision = revision;
+            if !reactive {
+                state.last_host_change = Some(revision);
+            }
             let mut callbacks = state
                 .callbacks
                 .iter()
@@ -476,17 +489,13 @@ pub enum RenderTargetKind {
     Surface,
 }
 
-/// Whether `render_to_target` should CPU-composite the overlay onto the base.
-///
-/// Internal only: it selects between the composed
-/// (`render_to_image_stamped`) and layered (`render_layers_stamped`) results
-/// without affecting any other part of the render pipeline, including
-/// [`SurfaceCapability`] resolution which stays keyed off
-/// [`RenderTargetKind`].
+/// Snapshot APIs require the newest data through final commit. Display
+/// adapters can show a coherent intermediate image while a stream advances.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ComposeLayers {
-    Yes,
-    No,
+enum FrameOutput {
+    Composed,
+    Layers,
+    DisplayLayers,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -561,7 +570,11 @@ pub struct FrameStats {
     pub frame_count: u64,
     pub last_frame_time: Duration,
     pub average_frame_time: Duration,
+    /// Reciprocal of the last core render duration, excluding the UI, upload,
+    /// waiting for a new input and display synchronization.
     pub current_fps: f64,
+    /// Explicit nonzero `FixedHz` target. The session does not know the
+    /// monitor refresh rate when the host controls display pacing.
     pub target_fps: Option<f64>,
     pub last_target: RenderTargetKind,
     pub last_surface_capability: SurfaceCapability,
@@ -574,7 +587,7 @@ impl Default for FrameStats {
             last_frame_time: Duration::ZERO,
             average_frame_time: Duration::ZERO,
             current_fps: 0.0,
-            target_fps: Some(60.0),
+            target_fps: None,
             last_target: RenderTargetKind::Image,
             last_surface_capability: SurfaceCapability::Unsupported,
         }
@@ -843,11 +856,13 @@ struct InteractivePlotSessionInner {
     render_gate: Mutex<()>,
     state: Mutex<SessionState>,
     dirty: Arc<Mutex<DirtyDomains>>,
+    // All changes advance dirty_epoch. Only host changes (including resize,
+    // navigation and invalidation) advance mutation_epoch. Both are sampled
+    // while holding dirty, in the same critical section as the dirty flags.
     dirty_epoch: Arc<AtomicU64>,
-    mutation_epoch: Arc<AtomicU64>,
+    mutation_epoch: AtomicU64,
     epoch_exhausted: Arc<AtomicBool>,
     stats: Mutex<FrameStats>,
-    reactive_epoch: Arc<AtomicU64>,
     change_hub: Arc<ChangeHub>,
     #[cfg(test)]
     render_test_hook: Mutex<Option<RenderTestHook>>,
@@ -855,6 +870,8 @@ struct InteractivePlotSessionInner {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct RenderEpoch {
+    output: FrameOutput,
+    revision: InteractiveChangeRevision,
     mutation: u64,
     dirty: u64,
 }
@@ -862,6 +879,8 @@ struct RenderEpoch {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RenderTestPoint {
     BeforeDirtyMark,
+    BeforeBoundsUpdate,
+    BeforeBasePublication,
     AfterBasePublication,
     BeforeOverlayRefreshCommit,
     BeforeFinalCommit,
@@ -950,7 +969,6 @@ struct SessionState {
     base_cache: Option<InteractiveFrameCache>,
     overlay_cache: Option<OverlayFrameCache>,
     geometry: Option<GeometrySnapshot>,
-    last_reactive_epoch: u64,
     /// Series toggled off via [`InteractivePlotSession::set_series_visible`].
     /// Ordered so the frame key stays deterministic.
     hidden_series: std::collections::BTreeSet<usize>,
@@ -978,7 +996,6 @@ impl Default for SessionState {
             base_cache: None,
             overlay_cache: None,
             geometry: None,
-            last_reactive_epoch: 0,
             hidden_series: std::collections::BTreeSet::new(),
         }
     }
@@ -1654,25 +1671,19 @@ impl InteractivePlotSession {
         let initial_bounds = apply_axis_constraints(prepared.plot(), initial_data_bounds);
         let dirty = Arc::new(Mutex::new(DirtyDomains::with_all()));
         let dirty_epoch = Arc::new(AtomicU64::new(0));
-        let mutation_epoch = Arc::new(AtomicU64::new(0));
-        let reactive_epoch = Arc::new(AtomicU64::new(0));
         let epoch_exhausted = Arc::new(AtomicBool::new(false));
         let change_hub = Arc::new(ChangeHub::default());
         let dirty_for_callback = Arc::clone(&dirty);
         let dirty_epoch_for_callback = Arc::clone(&dirty_epoch);
-        let mutation_epoch_for_callback = Arc::clone(&mutation_epoch);
         let epoch_exhausted_for_callback = Arc::clone(&epoch_exhausted);
-        let epoch_for_callback = Arc::clone(&reactive_epoch);
         let change_hub_for_callback = Arc::clone(&change_hub);
         let reactive_subscription = prepared.subscribe_reactive(move || {
             let mut domains = lock_recover(&dirty_for_callback);
-            advance_atomic_epoch(&mutation_epoch_for_callback, &epoch_exhausted_for_callback);
             advance_atomic_epoch(&dirty_epoch_for_callback, &epoch_exhausted_for_callback);
             domains.mark(DirtyDomain::Data);
             domains.mark(DirtyDomain::Overlay);
             drop(domains);
-            advance_atomic_epoch(&epoch_for_callback, &epoch_exhausted_for_callback);
-            change_hub_for_callback.notify();
+            change_hub_for_callback.notify_reactive();
         });
 
         let mut state = SessionState {
@@ -1712,10 +1723,9 @@ impl InteractivePlotSession {
                 state: Mutex::new(state),
                 dirty,
                 dirty_epoch,
-                mutation_epoch,
+                mutation_epoch: AtomicU64::new(0),
                 epoch_exhausted,
                 stats: Mutex::new(FrameStats::default()),
-                reactive_epoch,
                 change_hub,
                 #[cfg(test)]
                 render_test_hook: Mutex::new(None),
@@ -1839,6 +1849,19 @@ impl InteractivePlotSession {
         self.change_revision_raw()
     }
 
+    /// Whether the revision is unchanged or every notification since then
+    /// came from reactive data. Pass a revision from this session only.
+    ///
+    /// Adapters can use this to report a worker error even when newer data
+    /// has arrived, while discarding failures for an obsolete view. Pixel
+    /// installation and input must use a render stamp.
+    pub fn has_only_reactive_changes_since(&self, revision: InteractiveChangeRevision) -> bool {
+        self.repair_poisoned_session();
+        let state = lock_recover(&self.inner.change_hub.state);
+        !state.exhausted
+            && revision <= state.revision
+            && state.last_host_change.is_none_or(|last| revision >= last)
+    }
     fn change_revision_raw(&self) -> InteractiveChangeRevision {
         self.inner.change_hub.revision()
     }
@@ -1872,15 +1895,31 @@ impl InteractivePlotSession {
     /// are rejected. This remains safe across generation reuse and avoids
     /// presentation adapters comparing raw counters.
     pub fn is_render_stamp_current(&self, stamp: InteractiveRenderStamp) -> bool {
+        self.matches_render_stamp(stamp, true)
+    }
+
+    /// Whether an adapter can still display a frame when its reactive data
+    /// source has advanced. The session, viewport, interaction state and
+    /// published base generation must still match. Adapters must also reject
+    /// old requests for a different layout or plot before installing pixels.
+    ///
+    /// This is a presentation check only. Use [`Self::is_render_stamp_current`]
+    /// when an operation such as selection must reflect the latest data.
+    pub fn can_present_render_stamp(&self, stamp: InteractiveRenderStamp) -> bool {
+        self.matches_render_stamp(stamp, false)
+    }
+
+    fn matches_render_stamp(&self, stamp: InteractiveRenderStamp, require_latest: bool) -> bool {
         self.repair_poisoned_session();
         let state = lock_recover(&self.inner.state);
         let _dirty = lock_recover(&self.inner.dirty);
         !self.inner.epoch_exhausted.load(Ordering::Acquire)
             && !self.inner.change_hub.is_exhausted()
             && Some(stamp.session_token) == self.inner.session_token
-            && stamp.change_revision == self.change_revision_raw()
             && stamp.mutation_epoch == self.inner.mutation_epoch.load(Ordering::Acquire)
-            && stamp.dirty_epoch == self.inner.dirty_epoch.load(Ordering::Acquire)
+            && (!require_latest
+                || (stamp.dirty_epoch == self.inner.dirty_epoch.load(Ordering::Acquire)
+                    && stamp.change_revision == self.change_revision_raw()))
             && state.base_cache.as_ref().map(|cache| cache.generation)
                 == Some(stamp.base_generation)
     }
@@ -2581,7 +2620,7 @@ impl InteractivePlotSession {
     pub fn render_to_image_stamped(&self, target: ImageTarget) -> Result<StampedInteractiveFrame> {
         self.render_to_target(
             RenderTargetKind::Image,
-            ComposeLayers::Yes,
+            FrameOutput::Composed,
             target.size_px,
             target.scale_factor,
             target.time_seconds,
@@ -2613,7 +2652,43 @@ impl InteractivePlotSession {
     pub fn render_layers_stamped(&self, target: ImageTarget) -> Result<StampedInteractiveLayers> {
         self.render_to_target(
             RenderTargetKind::Image,
-            ComposeLayers::No,
+            FrameOutput::Layers,
+            target.size_px,
+            target.scale_factor,
+            target.time_seconds,
+        )
+        .map(RenderOutcome::into_stamped_layers)
+    }
+
+    /// Render a consistent snapshot for a live image presenter. Unlike
+    /// [`Self::render_layers_stamped`], an update to a reactive data source
+    /// during rendering leaves another redraw pending instead of discarding
+    /// the completed work. Resize, view and interaction changes still cancel it.
+    ///
+    /// Before painting, check [`Self::can_present_render_stamp`]. For input
+    /// and precise exports use [`Self::is_render_stamp_current`].
+    pub fn render_layers_for_display(
+        &self,
+        target: ImageTarget,
+    ) -> Result<StampedInteractiveLayers> {
+        self.render_to_target(
+            RenderTargetKind::Image,
+            FrameOutput::DisplayLayers,
+            target.size_px,
+            target.scale_factor,
+            target.time_seconds,
+        )
+        .map(RenderOutcome::into_stamped_layers)
+    }
+
+    /// The surface counterpart to [`Self::render_layers_for_display`].
+    pub fn render_surface_layers_for_display(
+        &self,
+        target: SurfaceTarget,
+    ) -> Result<StampedInteractiveLayers> {
+        self.render_to_target(
+            RenderTargetKind::Surface,
+            FrameOutput::DisplayLayers,
             target.size_px,
             target.scale_factor,
             target.time_seconds,
@@ -2637,7 +2712,7 @@ impl InteractivePlotSession {
     ) -> Result<StampedInteractiveLayers> {
         self.render_to_target(
             RenderTargetKind::Surface,
-            ComposeLayers::No,
+            FrameOutput::Layers,
             target.size_px,
             target.scale_factor,
             target.time_seconds,
@@ -2669,7 +2744,7 @@ impl InteractivePlotSession {
     ) -> Result<StampedInteractiveFrame> {
         self.render_to_target(
             RenderTargetKind::Surface,
-            ComposeLayers::Yes,
+            FrameOutput::Composed,
             target.size_px,
             target.scale_factor,
             target.time_seconds,
@@ -2686,7 +2761,7 @@ impl InteractivePlotSession {
             .expect("InteractivePlotSession dirty lock poisoned")
     }
 
-    fn render_snapshot(&self) -> (SessionState, DirtyDomains, RenderEpoch) {
+    fn render_snapshot(&self, output: FrameOutput) -> (SessionState, DirtyDomains, RenderEpoch) {
         let state = lock_recover(&self.inner.state);
         let dirty = self
             .inner
@@ -2697,27 +2772,12 @@ impl InteractivePlotSession {
             state.clone(),
             *dirty,
             RenderEpoch {
+                output,
+                revision: self.change_revision_raw(),
                 mutation: self.inner.mutation_epoch.load(Ordering::Acquire),
                 dirty: self.inner.dirty_epoch.load(Ordering::Acquire),
             },
         )
-    }
-
-    fn sync_reactive_epoch(&self) {
-        let reactive_epoch = self.inner.reactive_epoch.load(Ordering::Acquire);
-        let changed = {
-            let mut state = lock_recover(&self.inner.state);
-            if state.last_reactive_epoch == reactive_epoch {
-                false
-            } else {
-                state.last_reactive_epoch = reactive_epoch;
-                true
-            }
-        };
-        if changed {
-            self.mark_dirty(DirtyDomain::Data);
-            self.mark_dirty(DirtyDomain::Overlay);
-        }
     }
 
     /// Returns the current interactive viewport state.
@@ -2890,7 +2950,7 @@ impl InteractivePlotSession {
     fn render_to_target(
         &self,
         target: RenderTargetKind,
-        compose: ComposeLayers,
+        output: FrameOutput,
         size_px: (u32, u32),
         scale_factor: f32,
         time_seconds: f64,
@@ -2902,21 +2962,21 @@ impl InteractivePlotSession {
         // may safely trigger a render of the latest state.
         self.resize(size_px, scale_factor);
         self.apply_input(PlotInputEvent::SetTime { time_seconds });
-        self.sync_reactive_epoch();
 
         let _active_render = ActiveRenderGuard::enter(Arc::as_ptr(&self.inner) as usize)?;
-        let _render_guard = self
-            .inner
-            .render_gate
-            .lock()
-            .expect("InteractivePlotSession render gate poisoned");
+        // This mutex serializes renderers and holds no data. A panicking
+        // user source must not permanently disable subsequent worker jobs.
+        // State and dirty-domain poisoning are repaired independently.
+        let _render_guard = lock_recover(&self.inner.render_gate);
+        self.inner.render_gate.clear_poison();
         #[allow(clippy::let_unit_value)]
         let frame_start = start_frame_timer();
 
         let mut state_before_render = None;
         let mut render_epoch = None;
         let render_result = (|| -> Result<RenderOutcome> {
-            let (state_snapshot, dirty_before_render, epoch_before_render) = self.render_snapshot();
+            let (state_snapshot, dirty_before_render, epoch_before_render) =
+                self.render_snapshot(output);
             state_before_render = Some(state_snapshot);
             render_epoch = Some(epoch_before_render);
             let source_plot = self.inner.prepared.plot();
@@ -2929,17 +2989,25 @@ impl InteractivePlotSession {
                 || dirty_before_render.data
                 || dirty_before_render.temporal
             {
+                // Scanning data can take much longer than updating the view.
+                // Let input proceed during the scan, then reject a superseded
+                // viewport before consuming any pending bounds restoration.
+                let resolved_bounds = resolved_frame
+                    .as_ref()
+                    .and_then(|frame| compute_data_bounds_from_frame(source_plot, frame).ok());
+                self.run_render_test_hook(RenderTestPoint::BeforeBoundsUpdate);
                 let mut state = self
                     .inner
                     .state
                     .lock()
                     .expect("InteractivePlotSession state lock poisoned");
+                let _dirty = lock_recover(&self.inner.dirty);
+                if !self.epochs_match(epoch_before_render) {
+                    return Err(render_superseded_error());
+                }
                 let previous_base = state.base_bounds;
                 let previous_visible = state.visible_bounds;
-                let next_data_bounds = resolved_frame
-                    .as_ref()
-                    .and_then(|frame| compute_data_bounds_from_frame(source_plot, frame).ok())
-                    .unwrap_or(state.data_bounds);
+                let next_data_bounds = resolved_bounds.unwrap_or(state.data_bounds);
                 state.data_bounds = next_data_bounds;
                 state.base_bounds = apply_axis_constraints(source_plot, next_data_bounds);
                 let pending_visible_restore = state.pending_visible_restore.take();
@@ -3022,7 +3090,7 @@ impl InteractivePlotSession {
             // `RenderedLayer::image` materializes it lazily. Leaving it alone
             // here is what keeps `render_layers_stamped` free of the full-frame
             // premultiplied -> straight divide.
-            let composed = if compose == ComposeLayers::Yes {
+            let composed = if output == FrameOutput::Composed {
                 if target == RenderTargetKind::Image
                     && let Some(overlay_image) = overlay_result.image.as_ref()
                 {
@@ -3206,6 +3274,7 @@ impl InteractivePlotSession {
         let point_hit_index = Arc::new(OnceLock::new());
         let streaming_watermarks = StreamingFrameWatermarks::capture(frame);
 
+        self.run_render_test_hook(RenderTestPoint::BeforeBasePublication);
         let generation = self.publish_base_cache_if_epoch(
             InteractiveFrameCache {
                 generation: 0,
@@ -3275,27 +3344,21 @@ impl InteractivePlotSession {
             && state.tooltip.is_none()
             && annotations_empty;
 
+        // Data notifications invalidate hit positions, but refresh_overlay_state
+        // has already recomputed them. Fixed bounds and unchanged overlay
+        // content can keep the same raster across many live updates.
+        let data_refresh = dirty_before_render.data
+            && !dirty_before_render.layout
+            && !dirty_before_render.temporal
+            && !dirty_before_render.interaction;
+        if (!dirty_before_render.needs_overlay_render() || data_refresh)
+            && let Some(cached) = &state.overlay_cache
+            && cached.key == overlay_key
         {
-            let state = self
-                .inner
-                .state
-                .lock()
-                .expect("InteractivePlotSession state lock poisoned");
-            let dirty = self
-                .inner
-                .dirty
-                .lock()
-                .expect("InteractivePlotSession dirty lock poisoned");
-            if !dirty_before_render.needs_overlay_render()
-                && !dirty.needs_overlay_render()
-                && let Some(cached) = &state.overlay_cache
-                && cached.key == overlay_key
-            {
-                return Ok(OverlayLayerResult {
-                    image: cached.image.clone(),
-                    updated: false,
-                });
-            }
+            return Ok(OverlayLayerResult {
+                image: cached.image.clone(),
+                updated: false,
+            });
         }
 
         if overlay_is_empty {
@@ -3304,13 +3367,17 @@ impl InteractivePlotSession {
                 .state
                 .lock()
                 .expect("InteractivePlotSession state lock poisoned");
+            let updated = state
+                .overlay_cache
+                .as_ref()
+                .is_none_or(|cache| cache.image.is_some());
             state.overlay_cache = Some(OverlayFrameCache {
                 key: overlay_key,
                 image: None,
             });
             return Ok(OverlayLayerResult {
                 image: None,
-                updated: true,
+                updated,
             });
         }
 
@@ -3635,7 +3702,8 @@ impl InteractivePlotSession {
         !self.inner.epoch_exhausted.load(Ordering::Acquire)
             && !self.inner.change_hub.is_exhausted()
             && self.inner.mutation_epoch.load(Ordering::Acquire) == expected.mutation
-            && self.inner.dirty_epoch.load(Ordering::Acquire) == expected.dirty
+            && (expected.output == FrameOutput::DisplayLayers
+                || self.inner.dirty_epoch.load(Ordering::Acquire) == expected.dirty)
     }
 
     fn ensure_epochs_available(&self) -> Result<()> {
@@ -3670,19 +3738,6 @@ impl InteractivePlotSession {
 
     #[cfg(not(test))]
     fn run_render_test_hook(&self, _point: RenderTestPoint) {}
-
-    fn mark_dirty(&self, domain: DirtyDomain) {
-        self.run_render_test_hook(RenderTestPoint::BeforeDirtyMark);
-        let mut dirty = self
-            .inner
-            .dirty
-            .lock()
-            .expect("InteractivePlotSession dirty lock poisoned");
-        advance_atomic_epoch(&self.inner.dirty_epoch, &self.inner.epoch_exhausted);
-        dirty.mark(domain);
-        drop(dirty);
-        self.inner.change_hub.notify();
-    }
 
     fn update_resize_state(
         state: &mut SessionState,
@@ -3726,13 +3781,20 @@ impl InteractivePlotSession {
         }
         dirty.clear_base();
         dirty.clear_overlay();
+        // If a live source advanced during rasterization, these pixels still
+        // represent the resolved snapshot. Keep the newer work pending and
+        // retain the captured dirty epoch in the stamp so picking stays gated.
+        if self.inner.dirty_epoch.load(Ordering::Acquire) != expected_epoch.dirty {
+            dirty.mark(DirtyDomain::Data);
+            dirty.mark(DirtyDomain::Overlay);
+        }
         let session_token = self.inner.session_token.ok_or_else(|| {
             PlottingError::RenderError("interactive session identity space exhausted".to_string())
         })?;
         Ok(InteractiveRenderStamp {
             session_token,
             base_generation: generation,
-            change_revision: self.change_revision_raw(),
+            change_revision: expected_epoch.revision,
             mutation_epoch: expected_epoch.mutation,
             dirty_epoch: expected_epoch.dirty,
         })
@@ -3843,7 +3905,6 @@ impl InteractivePlotSession {
             1.0 / frame_time.as_secs_f64()
         };
         stats.target_fps = match self.frame_pacing() {
-            FramePacing::Display => Some(120.0),
             FramePacing::FixedHz(hz) if hz > 0 => Some(hz as f64),
             _ => None,
         };

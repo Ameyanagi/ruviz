@@ -2,8 +2,9 @@
 //!
 //! The widgets are app-owned retained values. Calling `show` only drains
 //! already-completed frames, translates input, and schedules work; rendering
-//! happens on one background thread per widget. The last good texture remains
-//! visible while a newer frame is pending.
+//! happens on one lazily started background thread per widget. The last good
+//! texture remains visible while a newer frame is pending. Clipped widgets
+//! defer new render requests until they become visible.
 //!
 //! A 2D frame is presented as its base and overlay layers stacked as two
 //! textures, so an overlay-only redraw — a hover, tooltip, or brush — re-uploads
@@ -11,6 +12,13 @@
 //!
 //! This crate deliberately depends on `egui`, not an application shell.
 //! `eframe` is used only by the runnable examples.
+//!
+//! Default features preserve bundled egui fonts (`default-fonts`), native PNG
+//! dialogs (`file-dialog`), ndarray support (`ndarray-support`), and parallel
+//! rendering (`parallel`). Disable individual defaults to let the host supply
+//! fonts and export UI, or select ruviz's serial rendering path. Both widget
+//! types expose `export_image` to share the last displayed frame without
+//! scheduling work.
 
 mod shared;
 mod two_d;

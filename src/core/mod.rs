@@ -24,8 +24,8 @@ pub mod units;
 #[cfg(feature = "3d")]
 pub use adapter::TryIntoPlot3DSession;
 pub use adapter::{
-    ImageFit, IntoPlotSession, LatestRequestScheduler, LogicalPoint, LogicalRect,
-    RequestCompletion, ScheduledRequest, ScheduledRequestId, fitted_content_rect,
+    DisplayedFrameInfo, ImageFit, IntoPlotSession, LatestRequestScheduler, LogicalPoint,
+    LogicalRect, RequestCompletion, ScheduledRequest, ScheduledRequestId, fitted_content_rect,
     logical_to_physical, physical_backing_size, sanitize_scale_factor,
 };
 pub use annotation::{

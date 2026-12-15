@@ -1765,6 +1765,17 @@ fn test_prepared_frame_preserves_fitted_figure_and_ignores_device_scale_for_styl
 }
 
 #[test]
+fn fitted_pixel_sizes_do_not_lose_a_row_to_aspect_ratio_roundoff() {
+    for (width, height) in [(640, 360), (360, 640), (960, 540), (900, 420)] {
+        let plot = Plot::new().size_px(width, height);
+        for scale in [1, 2, 3] {
+            let requested = (width * scale, height * scale);
+            assert_eq!(plot.fitted_output_size_for_max_pixels(requested), requested);
+        }
+    }
+}
+
+#[test]
 fn test_fitted_prepared_frame_round_trips_rounded_canvas_size() {
     let plot = Plot::new().size(16.0, 9.0).dpi(100);
     let (fitted_size, dpi) = plot.fitted_output_for_max_pixels((1000, 1000));

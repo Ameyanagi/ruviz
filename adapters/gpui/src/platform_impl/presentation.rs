@@ -88,41 +88,18 @@ impl RuvizPlot {
         let primary = self
             .resolve_primary_frame(previous.as_ref(), &mut frame)
             .expect("rendered frame must include a primary layer on first render");
-        let overlay_image = if frame.target == RenderTargetKind::Image {
-            None
-        } else {
-            match frame.overlay {
-                RenderedOverlay::Reuse => previous
-                    .as_ref()
-                    .and_then(|cached| cached.overlay_image.as_ref().map(Arc::clone)),
-                RenderedOverlay::Replace(overlay) => overlay,
+        let overlay_image = match frame.overlay {
+            RenderedOverlay::Reuse => previous
+                .as_ref()
+                .and_then(|cached| cached.overlay_image.as_ref().map(Arc::clone)),
+            RenderedOverlay::Replace(overlay) => {
+                request.presented_overlay = overlay.as_ref().map(|(source, _)| source.clone());
+                overlay.map(|(_, image)| image)
             }
         };
 
-        if let Some(previous) = previous {
-            let anchored = match (&previous.primary, self.pan_anchor.as_ref()) {
-                (PrimaryFrame::Image(image), Some(anchor)) => {
-                    matches!(&anchor.primary, PrimaryFrame::Image(held) if Arc::ptr_eq(held, image))
-                }
-                _ => false,
-            };
-            if !anchored {
-                maybe_retire_replaced_primary(
-                    &mut self.retired_images,
-                    &previous.primary,
-                    &primary,
-                );
-            }
-            if let Some(previous_overlay) = previous.overlay_image {
-                let overlay_reused = overlay_image
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &previous_overlay));
-                if !overlay_reused {
-                    self.retired_images.push(previous_overlay);
-                }
-            }
-        }
-
+        // GPUI 0.3 tracks images weakly and evicts unused tiles after paint.
+        // Only the current frame and a live pan anchor need to retain pixels.
         self.cached_frame = Some(CachedFrame {
             request,
             base_generation: frame.base_generation,
@@ -143,36 +120,12 @@ impl RuvizPlot {
             Some(RenderedPrimary::Image(image)) => Some(PrimaryFrame::Image(image)),
             #[cfg(all(feature = "gpu", target_os = "macos"))]
             Some(RenderedPrimary::Surface(base_layer)) => {
-                // The anchor keeps its pixels for the whole drag, so a frame
-                // it shares its surface with must render into a new one.
-                let anchor_surface =
-                    self.pan_anchor
-                        .as_ref()
-                        .and_then(|anchor| match &anchor.primary {
-                            PrimaryFrame::Surface(surface) => Some(surface.as_CFTypeRef()),
-                            PrimaryFrame::Image(_) => None,
-                        });
-                let previous_surface = previous
-                    .and_then(|cached| match &cached.primary {
-                        PrimaryFrame::Surface(surface) => Some(surface),
-                        PrimaryFrame::Image(_) => None,
-                    })
-                    .filter(|surface| anchor_surface != Some(surface.as_CFTypeRef()));
-
-                match self.surface_upload.update(previous_surface, &base_layer) {
+                match self.surface_upload.update(&base_layer) {
                     Ok(surface) => Some(PrimaryFrame::Surface(surface)),
-                    Err(_) => Some(PrimaryFrame::Image(render_image_from_ruviz(
-                        base_layer.image().as_ref().clone(),
-                    ))),
+                    Err(_) => Some(PrimaryFrame::Image(render_image_from_layer(&base_layer))),
                 }
             }
             None => previous.map(|cached| cached.primary.clone()),
-        }
-    }
-
-    fn flush_retired_images(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
-        for image in self.retired_images.drain(..) {
-            cx.drop_image(image, window.as_deref_mut());
         }
     }
 
@@ -191,13 +144,39 @@ impl RuvizPlot {
             None => return,
         };
 
+        // The plot owns this long-lived task. A strong handle here would keep
+        // the entity, its session and its subscriber alive after unmounting.
+        let entity = entity.downgrade();
         let pending = Arc::clone(&self.reactive_notify_pending);
         let task = window.spawn(cx, async move |cx| {
             while receiver.next().await.is_some() {
+                // A notification often arrives just after prepaint. Start
+                // rasterizing against the last visible layout right away so
+                // the next frame can paint it. Prepaint still owns resizes
+                // and the coalesced follow-up when a render is in flight.
+                let _ = cx.update(|window, cx| {
+                    if !window.is_visible() {
+                        return;
+                    }
+                    let _ = entity.update(cx, |view, cx| {
+                        if Arc::ptr_eq(&pending, &view.reactive_notify_pending)
+                            && view.scheduler.in_flight.is_none()
+                            && view.focus_handle.is_rendered(window)
+                            && let Some(layout) = &view.last_layout
+                            && let Some(request) =
+                                view.current_request(layout.component_bounds, window)
+                        {
+                            view.start_render_if_needed(cx.entity(), request, window, cx);
+                        }
+                    });
+                });
                 let entity_for_notify = entity.clone();
                 let pending_for_notify = Arc::clone(&pending);
                 cx.on_next_frame(move |_, cx| {
-                    entity_for_notify.update(cx, |view, cx| {
+                    let _ = entity_for_notify.update(cx, |view, cx| {
+                        if !Arc::ptr_eq(&pending_for_notify, &view.reactive_notify_pending) {
+                            return;
+                        }
                         view.failed_request = None;
                         view.last_error = None;
                         pending_for_notify.store(false, Ordering::Release);
@@ -224,19 +203,22 @@ impl RuvizPlot {
             scale_factor,
         )?;
 
-        Some(
-            RenderRequest::new(
-                frame_size_px,
-                scale_factor,
-                self.options.interaction.time_seconds,
-                self.effective_presentation_mode(),
-            )
-            .with_presented_base_generation(
-                self.cached_frame
-                    .as_ref()
-                    .map(|frame| frame.base_generation),
-            ),
+        let mut request = RenderRequest::new(
+            frame_size_px,
+            scale_factor,
+            self.options.interaction.time_seconds,
+            self.effective_presentation_mode(),
         )
+        .with_presented_base_generation(
+            self.cached_frame
+                .as_ref()
+                .map(|frame| frame.base_generation),
+        );
+        request.presented_overlay = self
+            .cached_frame
+            .as_ref()
+            .and_then(|frame| frame.request.presented_overlay.clone());
+        Some(request)
     }
 
     pub(super) fn prepaint(
@@ -246,8 +228,6 @@ impl RuvizPlot {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<PaintFrame> {
-        self.flush_retired_images(Some(window), cx);
-
         if let Some(request) = self.current_request(bounds, window) {
             let requested_size_px = request.size_px;
             self.start_render_if_needed(entity, request, window, cx);
@@ -260,7 +240,7 @@ impl RuvizPlot {
             self.last_layout = None;
         }
 
-        self.update_pan_anchor(cx);
+        self.update_pan_anchor();
         self.pan_paint()
     }
 
@@ -268,13 +248,13 @@ impl RuvizPlot {
     /// screen when a pan crosses its threshold, drop it once the drag has
     /// ended and the final raster shows the pending view, and drop it early
     /// when the frame geometry changes (resize, scale, presentation).
-    pub(super) fn update_pan_anchor(&mut self, cx: &mut App) {
+    pub(super) fn update_pan_anchor(&mut self) {
         let contract_changed = match (self.pan_anchor.as_ref(), self.cached_frame.as_ref()) {
             (Some(anchor), Some(frame)) => !anchor.request.same_frame_contract(&frame.request),
             _ => false,
         };
         if contract_changed {
-            self.clear_pan_anchor(cx);
+            self.pan_anchor = None;
         }
         if self.pan_drag_active() {
             if self.pan_anchor.is_none()
@@ -292,26 +272,7 @@ impl RuvizPlot {
         if self.pan_anchor.is_some() && self.pan_preview().is_none() {
             // The drag is over and the frame on screen shows the pending view:
             // its own axes are correct again.
-            self.clear_pan_anchor(cx);
-        }
-    }
-
-    fn clear_pan_anchor(&mut self, cx: &mut App) {
-        let Some(anchor) = self.pan_anchor.take() else {
-            return;
-        };
-        match anchor.primary {
-            PrimaryFrame::Image(image) => {
-                let still_shown = self.cached_frame.as_ref().is_some_and(|frame| {
-                    matches!(&frame.primary, PrimaryFrame::Image(current) if Arc::ptr_eq(current, &image))
-                });
-                if !still_shown {
-                    cx.drop_image(image, None);
-                }
-            }
-            // A surface is released with the anchor; nothing else holds it.
-            #[cfg(all(feature = "gpu", target_os = "macos"))]
-            PrimaryFrame::Surface(_) => {}
+            self.pan_anchor = None;
         }
     }
 
@@ -399,11 +360,12 @@ impl RuvizPlot {
         if self.raster_wakeup.is_some() {
             return;
         }
+        let entity = entity.downgrade();
         let timer = cx.background_executor().timer(delay);
         let task = window.spawn(cx, async move |cx| {
             timer.await;
             cx.on_next_frame(move |_, cx| {
-                entity.update(cx, |view, cx| {
+                let _ = entity.update(cx, |view, cx| {
                     view.raster_wakeup = None;
                     cx.notify();
                 });
@@ -488,12 +450,12 @@ impl RuvizPlot {
             .background_executor()
             .spawn(async move { render_frame_from_session(session, request_for_task) });
 
-        let entity_for_update = entity.clone();
+        let entity_for_update = entity.downgrade();
         let scheduled_for_update = scheduled.clone();
         let task = window.spawn(cx, async move |cx| {
             let result = render_job.await;
             cx.on_next_frame(move |_, cx| {
-                entity_for_update.update(cx, |view, cx| {
+                let _ = entity_for_update.update(cx, |view, cx| {
                     view.finish_render(scheduled_for_update, result, cx);
                     cx.notify();
                 });
@@ -519,12 +481,12 @@ impl RuvizPlot {
 
         if install {
             match result {
-                Ok(frame) => {
+                Ok(frame) if self.session.can_present_render_stamp(frame.stamp) => {
                     self.failed_request = None;
                     self.last_error = None;
                     self.replace_cached_frame(scheduled.request.clone(), frame);
                 }
-                Err(PlottingError::RenderSuperseded) => {
+                Ok(_) | Err(PlottingError::RenderSuperseded) => {
                     self.failed_request = None;
                 }
                 Err(error) => {
@@ -616,8 +578,10 @@ impl RuvizPlot {
         })
     }
 
-    pub(super) fn capture_visible_view_image(&self, window: &Window) -> Result<RuvizImage> {
-        if let Some(image) = self.capture_visible_view_image_from_cache() {
+    /// Capture the last displayed plot as straight-alpha RGBA, including its overlay.
+    /// Renders synchronously if the displayed frame has no readable image.
+    pub fn capture_visible_view_image(&self, window: &Window) -> Result<RuvizImage> {
+        if let Some(image) = self.export_image() {
             return Ok(image);
         }
 
@@ -628,28 +592,19 @@ impl RuvizPlot {
             )
         })?;
         let frame = self.session.render_to_image(target)?;
-        Ok(frame.image.as_ref().clone())
+        Ok(Arc::unwrap_or_clone(frame.image))
     }
 
-    pub(super) fn capture_visible_view_image_from_cache(&self) -> Option<RuvizImage> {
+    /// Return the last image-backed frame with its overlay, without rendering.
+    /// Returns `None` before the first frame or for a native macOS surface.
+    /// Use [`Self::capture_visible_view_image`] for a rendering fallback.
+    pub fn export_image(&self) -> Option<RuvizImage> {
         let frame = self.cached_frame.as_ref()?;
-        let mut image = match &frame.primary {
-            PrimaryFrame::Image(primary) => render_image_to_ruviz(primary)?,
+        match &frame.primary {
+            PrimaryFrame::Image(primary) => compose_frame(primary, frame.overlay_image.as_deref()),
             #[cfg(all(feature = "gpu", target_os = "macos"))]
-            PrimaryFrame::Surface(_) => return None,
-        };
-
-        if let Some(overlay) = frame.overlay_image.as_ref() {
-            let overlay = render_image_to_ruviz(overlay)?;
-            if (overlay.width, overlay.height) != (image.width, image.height) {
-                // Blending row-major buffers of different widths shears the
-                // overlay; fall back to a fresh session render instead.
-                return None;
-            }
-            blend_rgba_into_rgba(&overlay.pixels, &mut image.pixels);
+            PrimaryFrame::Surface(_) => None,
         }
-
-        Some(image)
     }
 
     pub(super) fn build_action_context(
@@ -675,6 +630,7 @@ impl RuvizPlot {
         }))
     }
 
+    #[cfg(feature = "clipboard")]
     pub(super) fn copy_text_to_clipboard(&self, text: &str) -> Result<()> {
         let mut clipboard = Clipboard::new()
             .map_err(|err| PlottingError::SystemError(format!("clipboard unavailable: {err}")))?;
@@ -683,6 +639,7 @@ impl RuvizPlot {
             .map_err(|err| PlottingError::SystemError(format!("failed to copy text: {err}")))
     }
 
+    #[cfg(feature = "clipboard")]
     pub(super) fn copy_image_to_clipboard(&self, image: &RuvizImage) -> Result<()> {
         let mut clipboard = Clipboard::new()
             .map_err(|err| PlottingError::SystemError(format!("clipboard unavailable: {err}")))?;
@@ -690,38 +647,9 @@ impl RuvizPlot {
             .set_image(ImageData {
                 width: image.width as usize,
                 height: image.height as usize,
-                bytes: Cow::Owned(image.pixels.clone()),
+                bytes: std::borrow::Cow::Borrowed(&image.pixels),
             })
             .map_err(|err| PlottingError::SystemError(format!("failed to copy image: {err}")))
-    }
-
-    fn default_export_filename(&self) -> String {
-        "gpui-plot.png".to_string()
-    }
-
-    pub(super) fn spawn_save_png_dialog(&self, image: RuvizImage) -> Result<()> {
-        let file_name = self.default_export_filename();
-        let dialog = rfd::AsyncFileDialog::new()
-            .add_filter("PNG image", &["png"])
-            .set_file_name(&file_name);
-
-        std::thread::Builder::new()
-            .name("ruviz-gpui-save-png".to_string())
-            .spawn(move || {
-                let Some(file_handle) = block_on(dialog.save_file()) else {
-                    return;
-                };
-                if let Err(err) = write_rgba_png_atomic(file_handle.path(), &image) {
-                    eprintln!(
-                        "ruviz-gpui: failed to export PNG to {}: {err}",
-                        file_handle.path().display()
-                    );
-                }
-            })
-            .map(|_| ())
-            .map_err(|err| {
-                PlottingError::SystemError(format!("failed to spawn GPUI PNG export worker: {err}"))
-            })
     }
 }
 
@@ -825,36 +753,6 @@ pub(super) fn resolve_presentation_mode(requested: PresentationMode) -> Presenta
 }
 
 #[cfg(all(feature = "gpu", target_os = "macos"))]
-pub(super) fn maybe_retire_replaced_primary(
-    retired_images: &mut Vec<Arc<RenderImage>>,
-    previous: &PrimaryFrame,
-    current: &PrimaryFrame,
-) {
-    match (previous, current) {
-        (PrimaryFrame::Image(previous), PrimaryFrame::Image(current))
-            if !Arc::ptr_eq(previous, current) =>
-        {
-            retired_images.push(Arc::clone(previous));
-        }
-        (PrimaryFrame::Image(previous), _) => retired_images.push(Arc::clone(previous)),
-        _ => {}
-    }
-}
-
-#[cfg(not(all(feature = "gpu", target_os = "macos")))]
-pub(super) fn maybe_retire_replaced_primary(
-    retired_images: &mut Vec<Arc<RenderImage>>,
-    previous: &PrimaryFrame,
-    current: &PrimaryFrame,
-) {
-    let PrimaryFrame::Image(previous) = previous;
-    let PrimaryFrame::Image(current) = current;
-    if !Arc::ptr_eq(previous, current) {
-        retired_images.push(Arc::clone(previous));
-    }
-}
-
-#[cfg(all(feature = "gpu", target_os = "macos"))]
 #[allow(deprecated)]
 pub(super) fn should_use_surface_primary(
     presentation_mode: PresentationMode,
@@ -877,55 +775,6 @@ pub(super) fn should_use_surface_primary(
     false
 }
 
-#[cfg(all(feature = "gpu", target_os = "macos"))]
-pub(super) fn make_surface_pixel_buffer_options() -> CFDictionary<CFString, CFType> {
-    let iosurface_key: CFString = CVPixelBufferKeys::IOSurfaceProperties.into();
-    let metal_key: CFString = CVPixelBufferKeys::MetalCompatibility.into();
-    let cg_image_key: CFString = CVPixelBufferKeys::CGImageCompatibility.into();
-    let bitmap_context_key: CFString = CVPixelBufferKeys::CGBitmapContextCompatibility.into();
-    let iosurface_value = CFDictionary::<CFString, CFType>::from_CFType_pairs(&[]);
-
-    CFDictionary::from_CFType_pairs(&[
-        (iosurface_key, iosurface_value.as_CFType()),
-        (metal_key, CFBoolean::true_value().as_CFType()),
-        (cg_image_key, CFBoolean::true_value().as_CFType()),
-        (bitmap_context_key, CFBoolean::true_value().as_CFType()),
-    ])
-}
-
-#[cfg(all(feature = "gpu", target_os = "macos"))]
-impl SurfaceUploadState {
-    pub(super) fn update(
-        &mut self,
-        previous: Option<&CVPixelBuffer>,
-        layer: &RenderedLayer,
-    ) -> std::result::Result<CVPixelBuffer, String> {
-        let width = layer.width() as usize;
-        let height = layer.height() as usize;
-        let pixel_buffer = match previous {
-            Some(previous) if previous.get_width() == width && previous.get_height() == height => {
-                previous.clone()
-            }
-            _ => CVPixelBuffer::new(
-                kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-                width,
-                height,
-                Some(&self.pixel_buffer_options),
-            )
-            .map_err(|status| format!("Failed to create CVPixelBuffer: {status}"))?,
-        };
-
-        write_surface_pixels(
-            &pixel_buffer,
-            width,
-            height,
-            layer.pixels(),
-            layer.alpha_mode(),
-        )?;
-        Ok(pixel_buffer)
-    }
-}
-
 /// Whether two frames lay out their plot area with the same size (within
 /// half a frame pixel), so one's content can be shown inside the other's axes.
 pub(super) fn same_plot_area_size(a: &FrameView, b: &FrameView) -> bool {
@@ -940,251 +789,89 @@ pub(super) fn same_plot_area_size(a: &FrameView, b: &FrameView) -> bool {
     (aw - bw).abs() <= 0.5 && (ah - bh).abs() <= 0.5
 }
 
-#[cfg(all(feature = "gpu", target_os = "macos"))]
-fn write_surface_pixels(
-    pixel_buffer: &CVPixelBuffer,
-    width: usize,
-    height: usize,
-    rgba_pixels: &[u8],
-    alpha_mode: AlphaMode,
-) -> std::result::Result<(), String> {
-    if rgba_pixels.len() < width * height * 4 {
-        return Err(format!(
-            "surface source has {} bytes, expected at least {} for {width}x{height}",
-            rgba_pixels.len(),
-            width * height * 4
-        ));
-    }
-
-    let lock_status = pixel_buffer.lock_base_address(0);
-    if lock_status != 0 {
-        return Err(format!(
-            "Failed to lock CVPixelBuffer base address: {lock_status}"
-        ));
-    }
-
-    let copy_result = (|| {
-        if !pixel_buffer.is_planar() || pixel_buffer.get_plane_count() < 2 {
-            return Err("Expected a bi-planar 420f CVPixelBuffer".to_string());
-        }
-
-        let y_width = pixel_buffer.get_width_of_plane(0).min(width);
-        let y_height = pixel_buffer.get_height_of_plane(0).min(height);
-        let y_stride = pixel_buffer.get_bytes_per_row_of_plane(0);
-        let y_plane = unsafe { pixel_buffer.get_base_address_of_plane(0) } as *mut u8;
-        if y_plane.is_null() {
-            return Err("CVPixelBuffer luma plane base address was null".to_string());
-        }
-
-        let row_bytes = width * 4;
-        for row in 0..y_height {
-            let src = &rgba_pixels[row * row_bytes..row * row_bytes + y_width * 4];
-            // SAFETY: the plane is locked for the duration of this closure and
-            // `y_width` is clamped to the plane width, so every write stays
-            // inside row `row` of the plane.
-            let dst =
-                unsafe { std::slice::from_raw_parts_mut(y_plane.add(row * y_stride), y_width) };
-            for (dst, px) in dst.iter_mut().zip(src.as_chunks::<4>().0.iter()) {
-                let (r, g, b) = straight_rgb(px, alpha_mode);
-                *dst = luma_full_range(r, g, b);
-            }
-        }
-
-        let uv_width = pixel_buffer.get_width_of_plane(1);
-        let uv_height = pixel_buffer.get_height_of_plane(1);
-        let uv_stride = pixel_buffer.get_bytes_per_row_of_plane(1);
-        let uv_plane = unsafe { pixel_buffer.get_base_address_of_plane(1) } as *mut u8;
-        if uv_plane.is_null() {
-            return Err("CVPixelBuffer chroma plane base address was null".to_string());
-        }
-
-        for uv_row in 0..uv_height {
-            let y0 = uv_row * 2;
-            if y0 >= height {
-                break;
-            }
-            let rows = if y0 + 1 < height { 2 } else { 1 };
-            let row0 = &rgba_pixels[y0 * row_bytes..y0 * row_bytes + row_bytes];
-            let row1 =
-                &rgba_pixels[(y0 + rows - 1) * row_bytes..(y0 + rows - 1) * row_bytes + row_bytes];
-            let uv_cols = uv_width.min(width.div_ceil(2));
-            // SAFETY: as above, for row `uv_row` of the chroma plane; `uv_cols`
-            // is clamped to the plane width so `uv_cols * 2` bytes fit.
-            let dst = unsafe {
-                std::slice::from_raw_parts_mut(uv_plane.add(uv_row * uv_stride), uv_cols * 2)
-            };
-            for (uv_col, dst) in dst.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                let x0 = uv_col * 2;
-                let cols = if x0 + 1 < width { 2 } else { 1 };
-                let mut r_sum: u32 = 0;
-                let mut g_sum: u32 = 0;
-                let mut b_sum: u32 = 0;
-                for source_row in [row0, row1].iter().take(rows) {
-                    for x in x0..x0 + cols {
-                        let (r, g, b) = straight_rgb(&source_row[x * 4..x * 4 + 4], alpha_mode);
-                        r_sum += u32::from(r);
-                        g_sum += u32::from(g);
-                        b_sum += u32::from(b);
-                    }
-                }
-                let sample_count = (rows * cols) as u32;
-                let r = (r_sum / sample_count) as u8;
-                let g = (g_sum / sample_count) as u8;
-                let b = (b_sum / sample_count) as u8;
-                let (_, cb, cr) = rgb_to_ycbcr_full_range(r, g, b);
-                dst[0] = cb;
-                dst[1] = cr;
-            }
-        }
-
-        Ok(())
-    })();
-
-    let unlock_status = pixel_buffer.unlock_base_address(0);
-    if unlock_status != 0 {
-        return match copy_result {
-            Ok(()) => Err(format!(
-                "Failed to unlock CVPixelBuffer base address: {unlock_status}"
-            )),
-            Err(copy_err) => Err(format!(
-                "Failed to unlock CVPixelBuffer base address: {unlock_status}; copy error: {copy_err}"
-            )),
-        };
-    }
-
-    copy_result
-}
-
-/// Straight RGB of one pixel, undoing premultiplication only where the alpha
-/// says it changed something. A plot's base layer is opaque, so this is a
-/// branch per pixel rather than a full-frame divide.
-#[cfg(all(feature = "gpu", target_os = "macos"))]
-#[inline]
-fn straight_rgb(px: &[u8], alpha_mode: AlphaMode) -> (u8, u8, u8) {
-    let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
-    match alpha_mode {
-        AlphaMode::Straight => (r, g, b),
-        AlphaMode::Premultiplied => match a {
-            255 => (r, g, b),
-            0 => (0, 0, 0),
-            a => {
-                let a = u32::from(a);
-                let un = |c: u8| ((u32::from(c) * 255 + a / 2) / a).min(255) as u8;
-                (un(r), un(g), un(b))
-            }
-        },
-    }
-}
-
-#[cfg(all(feature = "gpu", target_os = "macos"))]
-#[inline]
-fn luma_full_range(r: u8, g: u8, b: u8) -> u8 {
-    ((77 * i32::from(r) + 150 * i32::from(g) + 29 * i32::from(b) + 128) >> 8).clamp(0, 255) as u8
-}
-
-#[cfg(all(feature = "gpu", target_os = "macos"))]
-fn rgb_to_ycbcr_full_range(r: u8, g: u8, b: u8) -> (u8, u8, u8) {
-    let r = r as i32;
-    let g = g as i32;
-    let b = b as i32;
-
-    let y = ((77 * r + 150 * g + 29 * b + 128) >> 8).clamp(0, 255) as u8;
-    let cb = (((-43 * r - 85 * g + 128 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
-    let cr = (((128 * r - 107 * g - 21 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
-
-    (y, cb, cr)
-}
-
 pub(super) fn render_frame_from_session(
     session: InteractivePlotSession,
     request: RenderRequest,
 ) -> Result<RenderedFrame> {
-    let frame = match request.presentation_mode {
-        PresentationMode::Image => {
-            let result = session.render_to_image_with_generation(ImageTarget {
-                size_px: request.size_px,
-                scale_factor: request.scale_factor(),
-                time_seconds: request.time_seconds(),
-            })?;
-            RenderedFrame {
-                base_generation: result.base_generation,
-                primary: Some(RenderedPrimary::Image(render_image_from_ruviz(
-                    result.frame.image.as_ref().clone(),
-                ))),
-                overlay: RenderedOverlay::Replace(None),
-                stats: result.frame.stats,
-                target: result.frame.target,
-                view: None,
-            }
-        }
+    // Both presentation modes can stack overlays in GPUI. Reuse the base
+    // on overlay-only changes even on platforms without native surfaces.
+    let layers = match request.presentation_mode {
+        PresentationMode::Image => session.render_layers_for_display(ImageTarget {
+            size_px: request.size_px,
+            scale_factor: request.scale_factor(),
+            time_seconds: request.time_seconds(),
+        })?,
         #[allow(deprecated)]
-        PresentationMode::Hybrid | PresentationMode::SurfaceExperimental => {
-            // Layers stay in the renderer's native alpha representation: the
-            // surface upload converts straight from them, so no frame pays
-            // the full-size premultiplied -> straight pass.
-            let layers = session.render_surface_layers_stamped(SurfaceTarget {
+        PresentationMode::Hybrid | PresentationMode::SurfaceExperimental => session
+            .render_surface_layers_for_display(SurfaceTarget {
                 size_px: request.size_px,
                 scale_factor: request.scale_factor(),
                 time_seconds: request.time_seconds(),
-            })?;
-            let base_generation = layers.base_generation;
-            let layer_state = layers.layer_state;
-            let generation_changed = request.presented_base_generation != Some(base_generation);
-            let include_base = layer_state.base_dirty || generation_changed;
-            let use_surface_primary = should_use_surface_primary(
-                request.presentation_mode,
-                layers.target,
-                layers.surface_capability,
-            );
-            let primary = if use_surface_primary {
-                #[cfg(all(feature = "gpu", target_os = "macos"))]
-                {
-                    include_base.then(|| RenderedPrimary::Surface(layers.base.clone()))
-                }
-                #[cfg(not(all(feature = "gpu", target_os = "macos")))]
-                {
-                    unreachable!("surface primary is only enabled on macOS with the gpu feature")
-                }
-            } else {
-                include_base.then(|| {
-                    RenderedPrimary::Image(render_image_from_ruviz(
-                        layers.base.image().as_ref().clone(),
-                    ))
-                })
-            };
-            let overlay = if layer_state.overlay_dirty || generation_changed {
-                RenderedOverlay::Replace(
-                    layers
-                        .overlay
-                        .as_ref()
-                        .map(|overlay| render_image_from_ruviz(overlay.image().as_ref().clone())),
-                )
-            } else {
+            })?,
+    };
+    // A host can share the retained session with another renderer. Never pair
+    // its newly published geometry with pixels from the previous generation.
+    let view = frame_view_from_session(&session);
+    if !session.can_present_render_stamp(layers.render_stamp()) {
+        return Err(PlottingError::RenderSuperseded);
+    }
+    let generation_changed = request.presented_base_generation != Some(layers.base_generation);
+    let include_base = layers.layer_state.base_dirty || generation_changed;
+    let use_surface_primary = should_use_surface_primary(
+        request.presentation_mode,
+        layers.target,
+        layers.surface_capability,
+    );
+    let primary = if use_surface_primary {
+        #[cfg(all(feature = "gpu", target_os = "macos"))]
+        {
+            include_base.then(|| RenderedPrimary::Surface(layers.base.clone()))
+        }
+        #[cfg(not(all(feature = "gpu", target_os = "macos")))]
+        {
+            unreachable!("surface primary is only enabled on macOS with the gpu feature")
+        }
+    } else {
+        include_base.then(|| RenderedPrimary::Image(render_image_from_layer(&layers.base)))
+    };
+    let overlay = match layers.overlay.as_ref() {
+        None => RenderedOverlay::Replace(None),
+        Some(layer) => {
+            let source = OverlaySource(Arc::downgrade(layer.image()));
+            if request.presented_overlay.as_ref() == Some(&source) {
                 RenderedOverlay::Reuse
-            };
-            RenderedFrame {
-                base_generation,
-                primary,
-                overlay,
-                stats: layers.stats,
-                target: layers.target,
-                view: None,
+            } else {
+                RenderedOverlay::Replace(Some((source, render_image_from_layer(layer))))
             }
         }
     };
-    // The session's displayed geometry is this frame's: one render is in
-    // flight per view, and the worker just committed it.
-    let view = frame_view_from_session(&session);
-    Ok(RenderedFrame { view, ..frame })
+    Ok(RenderedFrame {
+        stamp: layers.render_stamp(),
+        base_generation: layers.base_generation,
+        primary,
+        overlay,
+        stats: layers.stats,
+        target: layers.target,
+        view,
+    })
+}
+
+pub(super) fn render_image_from_layer(layer: &RenderedLayer) -> Arc<RenderImage> {
+    // Make one upload buffer without populating the layer's cached straight
+    // RGBA view. Both the native pixels and the GPUI image can outlive this call.
+    render_image_from_ruviz(RuvizImage::with_alpha_mode(
+        layer.width(),
+        layer.height(),
+        layer.pixels().to_vec(),
+        layer.alpha_mode(),
+    ))
 }
 
 pub(super) fn render_image_from_ruviz(image: RuvizImage) -> Arc<RenderImage> {
     let width = image.width;
     let height = image.height;
-    // GPUI's `RenderImage` byte contract is straight-alpha BGRA. Normalize
-    // explicitly from ruviz's recorded alpha mode before swapping channels;
-    // translucent renderer output must never rely on a guessed convention.
-    let mut pixels = image.pixels_in_alpha_mode(AlphaMode::Straight).into_owned();
+    // Image owns canonical straight RGBA. Swizzle that allocation for GPUI.
+    let mut pixels = image.pixels;
     rgba_to_bgra_in_place(&mut pixels);
     let actual_len = pixels.len();
     let expected_len = width as usize * height as usize * 4;
@@ -1198,11 +885,24 @@ pub(super) fn render_image_from_ruviz(image: RuvizImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(smallvec![Frame::new(buffer)]))
 }
 
+#[cfg(any(test, feature = "3d"))]
 pub(super) fn render_image_to_ruviz(image: &RenderImage) -> Option<RuvizImage> {
+    compose_frame(image, None)
+}
+
+fn compose_frame(image: &RenderImage, overlay: Option<&RenderImage>) -> Option<RuvizImage> {
     let size = image.size(0);
     let width = u32::from(size.width);
     let height = u32::from(size.height);
     let mut pixels = image.as_bytes(0)?.to_vec();
+    if let Some(overlay) = overlay {
+        if overlay.size(0) != size {
+            return None;
+        }
+        // Source-over is channel independent. Blend in BGRA so the overlay
+        // stays borrowed and only the final image needs a channel swap.
+        blend_straight_pixels(overlay.as_bytes(0)?, &mut pixels);
+    }
     rgba_to_bgra_in_place(&mut pixels);
     Some(RuvizImage::new(width, height, pixels))
 }
@@ -1213,89 +913,15 @@ pub(super) fn rgba_to_bgra_in_place(pixels: &mut [u8]) {
     }
 }
 
-pub(super) fn blend_rgba_into_rgba(src_rgba: &[u8], dst_rgba: &mut [u8]) {
-    for (src, dst) in src_rgba
+pub(super) fn blend_straight_pixels(source: &[u8], destination: &mut [u8]) {
+    for (src, dst) in source
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(dst_rgba.as_chunks_mut::<4>().0.iter_mut())
+        .zip(destination.as_chunks_mut::<4>().0.iter_mut())
     {
         let destination = [dst[0], dst[1], dst[2], dst[3]];
         let source = [src[0], src[1], src[2], src[3]];
         dst.copy_from_slice(&source_over_straight_rgba(destination, source));
-    }
-}
-
-#[cfg(all(test, feature = "gpu", target_os = "macos"))]
-mod surface_tests {
-    use super::*;
-
-    #[test]
-    fn straight_rgb_undoes_premultiplication_only_where_alpha_asks() {
-        assert_eq!(
-            straight_rgb(&[10, 20, 30, 255], AlphaMode::Premultiplied),
-            (10, 20, 30)
-        );
-        assert_eq!(
-            straight_rgb(&[10, 20, 30, 0], AlphaMode::Premultiplied),
-            (0, 0, 0)
-        );
-        assert_eq!(
-            straight_rgb(&[64, 32, 16, 128], AlphaMode::Premultiplied),
-            (128, 64, 32)
-        );
-        assert_eq!(
-            straight_rgb(&[64, 32, 16, 128], AlphaMode::Straight),
-            (64, 32, 16)
-        );
-    }
-
-    #[test]
-    fn surface_upload_from_premultiplied_layer_matches_straight_layer() {
-        // A half-transparent premultiplied pixel and its straight twin must
-        // land as the same luma/chroma: the upload un-premultiplies inline
-        // instead of asking the layer for a materialized straight view.
-        let straight = RenderedLayer::from_straight_image(Arc::new(RuvizImage::new(
-            2,
-            2,
-            vec![
-                200, 100, 50, 255, 128, 64, 32, 128, 0, 0, 255, 255, 255, 255, 255, 255,
-            ],
-        )));
-        let premultiplied = RenderedLayer::from_premultiplied_pixels(
-            2,
-            2,
-            vec![
-                200, 100, 50, 255, 64, 32, 16, 128, 0, 0, 255, 255, 255, 255, 255, 255,
-            ],
-        );
-        let mut upload = SurfaceUploadState::default();
-        let a = upload.update(None, &straight).expect("straight upload");
-        let mut upload = SurfaceUploadState::default();
-        let b = upload
-            .update(None, &premultiplied)
-            .expect("premultiplied upload");
-        let read = |buffer: &CVPixelBuffer| {
-            buffer.lock_base_address(1);
-            let mut bytes = Vec::new();
-            for plane in 0..2 {
-                let stride = buffer.get_bytes_per_row_of_plane(plane);
-                let rows = buffer.get_height_of_plane(plane);
-                let cols = buffer.get_width_of_plane(plane) * if plane == 1 { 2 } else { 1 };
-                let base = unsafe { buffer.get_base_address_of_plane(plane) } as *const u8;
-                for row in 0..rows {
-                    bytes.extend_from_slice(unsafe {
-                        std::slice::from_raw_parts(base.add(row * stride), cols)
-                    });
-                }
-            }
-            buffer.unlock_base_address(1);
-            bytes
-        };
-        assert_eq!(read(&a), read(&b));
-        assert!(
-            !premultiplied.has_straight_view(),
-            "no straight view was materialized"
-        );
     }
 }

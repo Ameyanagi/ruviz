@@ -8,11 +8,41 @@ own the window, layout tree, and surrounding application shell.
 
 ## Install
 
+Use **Rust 1.100 or later** with **GPUI 0.3**. Update the host application's
+GPUI dependencies together and remove any workspace override for GPUI 0.2.
+The adapter re-exports `gpui` and `ruviz`. An app that opens its own windows
+also needs the platform backend.
+
 ```toml
 [dependencies]
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 ruviz = { version = "0.15.2", features = ["3d"] }
 ruviz-gpui = { version = "0.15.2", features = ["3d"] }
 ```
+
+Start the application with `gpui_platform::application()`. GPUI 0.3 opens
+windows asynchronously. The [shared example helper](examples/support/mod.rs)
+awaits the opening task before activating the app and reports startup failures.
+
+### Smaller builds
+
+The default adapter features are `clipboard`, `parallel` and `ndarray-support`.
+For a host that supplies its own export UI and uses ordinary Rust slices, a
+minimal 2D configuration is
+
+```toml
+[dependencies]
+ruviz = { version = "0.15.2", default-features = false }
+ruviz-gpui = { version = "0.15.2", default-features = false }
+```
+
+Cargo combines features from every dependency. Enable `parallel` for parallel
+CPU rendering and `ndarray-support` for ndarray inputs. Disabling `clipboard`
+removes the clipboard methods, menu entries and copy shortcut. Save PNG uses
+the host GPUI dialog in every build. The platform features shown above support
+the examples on all three desktop platforms. Hosts can select just the
+backends they use.
 
 ## What This Crate Provides
 
@@ -150,6 +180,21 @@ before click-count 2 is known; the click-count 2 release emits no additional
 click, so the complete sequence produces at most one click event.
 Built-in hover and tooltip processing continues alongside hover callbacks.
 
+## Live 2D plots
+
+For a visible plot with a known layout, a data notification can start a
+background render before the next prepaint. Completed snapshots can be
+shown while another update is pending. Size, time, and view changes still
+supersede obsolete frames. Unchanged overlay textures can be reused across
+data updates, including annotations on plots with fixed axes.
+
+`RuvizPlot::displayed_frame_info()` reports the installed backing size in
+physical pixels, the base generation, and the core render statistics. Count
+changes to `base_generation` within one session to measure new plot bases.
+Repainting a retained image or changing only the overlay keeps the same
+base generation. Core rendering, GPUI paint callbacks, and monitor refresh
+each have their own timing.
+
 ## Platform Notes
 
 `ruviz-gpui` currently supports:
@@ -158,8 +203,22 @@ Built-in hover and tooltip processing continues alongside hover callbacks.
 - Linux
 - Windows
 
-On Linux the crate uses GTK-backed native dialogs. Install GTK3 development
-headers before building desktop examples.
+On Linux the examples enable X11 and Wayland. PNG export uses GPUI's native
+path prompt, so the adapter no longer requires GTK3 for file dialogs. On macOS
+the optional hybrid GPU path uses a Core Video pixel buffer pool. GPUI and
+the plot can retain earlier frames without subsequent uploads overwriting them.
+
+## Export and interaction
+
+`RuvizPlot::export_image()` and `RuvizPlot3D::export_image()` return an owned
+straight-alpha RGBA image of the last installed image-backed frame. The 2D
+method includes the overlay. Both return `None` before the first frame. A
+native 2D surface also returns `None`. Use
+`RuvizPlot::capture_visible_view_image(window)` when a synchronous render is
+acceptable as a fallback. During a 3D camera move, `is_frame_current()`
+indicates whether the displayed frame matches the current scene, camera and
+target. Wheel zoom and active camera drags continue while a previous camera
+update renders. Picking waits for a current frame.
 
 ## Examples
 

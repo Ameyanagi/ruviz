@@ -664,9 +664,9 @@ mod tests {
         assert_eq!(result.bin_edges[0], 0.0);
         assert_eq!(result.bin_edges[10], 10.0);
 
-        for i in 0..10 {
+        for (i, &edge) in result.bin_edges.iter().enumerate().take(10) {
             let expected = i as f64;
-            assert!((result.bin_edges[i] - expected).abs() < 1e-10);
+            assert!((edge - expected).abs() < 1e-10);
         }
     }
 
