@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `Plot::legend_style` and `legend_spacing`, also available on `PlotBuilder`,
+  expose frameless legends, frame styling, and spacing in font-size units.
+  `LegendStyle` and `LegendSpacing` are now exported from the prelude.
 - The GPUI, Iced and egui 2D adapters expose `displayed_frame_info()` for
   reading the installed base generation, physical dimensions and render
   statistics. The [native benchmark](tools/benchmarks/gui/README.md)
