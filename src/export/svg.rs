@@ -648,6 +648,39 @@ impl SvgRenderer {
         }
     }
 
+    /// Draw a rectangle outline with an explicit stroke width in device pixels.
+    fn draw_rectangle_outline(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        color: Color,
+        line_width: f32,
+    ) {
+        if self.reject_shape(
+            "rect",
+            &[
+                ("x", x),
+                ("y", y),
+                ("width", width),
+                ("height", height),
+                ("stroke width", line_width),
+            ],
+        ) {
+            return;
+        }
+        if line_width <= 0.0 {
+            return;
+        }
+        let color_str = self.color_to_svg(color);
+        let _ = writeln!(
+            self.content,
+            r#"  <rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="none" stroke="{}" stroke-width="{:.2}"/>"#,
+            x, y, width, height, color_str, line_width
+        );
+    }
+
     /// Draw a filled rectangle with no anti-aliased edges.
     ///
     /// Twin of the raster backend's pixel-aligned solid rectangle: for geometry
@@ -768,6 +801,44 @@ impl SvgRenderer {
             )
             .unwrap();
         }
+    }
+
+    /// Draw a rounded rectangle outline with an explicit stroke width in device pixels.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_rounded_rectangle_outline(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        corner_radius: f32,
+        color: Color,
+        line_width: f32,
+    ) {
+        if self.reject_shape(
+            "rect",
+            &[
+                ("x", x),
+                ("y", y),
+                ("width", width),
+                ("height", height),
+                ("corner radius", corner_radius),
+                ("stroke width", line_width),
+            ],
+        ) {
+            return;
+        }
+        if line_width <= 0.0 {
+            return;
+        }
+        let color_str = self.color_to_svg(color);
+        let max_radius = (width.min(height) / 2.0).max(0.0);
+        let radius = corner_radius.min(max_radius);
+        let _ = writeln!(
+            self.content,
+            r#"  <rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="{:.2}" ry="{:.2}" fill="none" stroke="{}" stroke-width="{:.2}"/>"#,
+            x, y, width, height, radius, radius, color_str, line_width
+        );
     }
 
     /// Draw a line segment
@@ -2568,9 +2639,17 @@ impl SvgRenderer {
         // Draw border if specified
         if let Some(edge_color) = style.edge_color {
             if radius > 0.0 {
-                self.draw_rounded_rectangle(x, y, width, height, radius, edge_color, false);
+                self.draw_rounded_rectangle_outline(
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    edge_color,
+                    style.border_width,
+                );
             } else {
-                self.draw_rectangle(x, y, width, height, edge_color, false);
+                self.draw_rectangle_outline(x, y, width, height, edge_color, style.border_width);
             }
         }
     }

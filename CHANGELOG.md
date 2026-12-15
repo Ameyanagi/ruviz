@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `Plot::legend_style` and `legend_spacing`, also available on `PlotBuilder`,
+  expose frameless legends, frame styling, and spacing in font-size units.
+  `LegendStyle` and `LegendSpacing` are now exported from the prelude.
+
 ### Security
 
 - Use Bun 1.4.4 for web tooling and fetch the latest Node.js 24 release in the
