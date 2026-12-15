@@ -976,7 +976,7 @@ class WorkflowIntegrationTests(unittest.TestCase):
             ],
             "uv run python scripts/verify_packaged_crates.py --mode ci",
         )
-        self.assertIn("os: [ubuntu-latest, macos-14]", workflow_source)
+        self.assertIn("os: [ubuntu-latest, macos-15]", workflow_source)
         self.assertEqual(
             step_named(packaged, "Install Linux desktop build dependencies")["if"],
             "runner.os == 'Linux'",
