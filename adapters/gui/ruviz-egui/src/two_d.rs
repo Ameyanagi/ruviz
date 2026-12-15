@@ -530,11 +530,15 @@ impl RuvizPlot {
             if !is_visible || !active_button_down || !focused {
                 let mut outcome = InputOutcome2D::default();
                 let pointer = response.interact_pointer_pos();
+                let brush_revision_current = self
+                    .drag_revision
+                    .is_some_and(|revision| self.session.has_only_reactive_changes_since(revision));
                 if matches!(active_drag, Drag2D::Brush(_))
                     && is_visible
                     && response.drag_stopped_by(active_drag.button())
                     && !release_is_cancelled(visible_content, pointer, focused)
                     && self.displayed_base_is_current()
+                    && brush_revision_current
                 {
                     self.finish_drag(pointer, content, frame_size, &mut outcome);
                     selection_changed = outcome.selection_changed;
@@ -2066,6 +2070,69 @@ mod tests {
         assert!(release.selection_changed);
         assert!(release.events.contains(&PlotEvent::BrushFinished));
         assert!(!release.events.contains(&PlotEvent::DragCancelled));
+    }
+
+    #[test]
+    fn static_brush_release_cancels_after_external_overlay_change() {
+        let mut widget = plot_builder(plot()).fixed_pixels(320.0, 200.0).build();
+        let context = egui::Context::default();
+        let target = ImageTarget {
+            size_px: (320, 200),
+            scale_factor: 1.0,
+            time_seconds: 0.0,
+        };
+        let completion = scheduled_completion(&mut widget, target, context.clone());
+        widget.handle_completion(&context, &mut Vec::new(), completion);
+        // Hold the next render so the brush overlay stays pending.
+        assert!(
+            widget
+                .scheduler
+                .request(RenderRequest2D {
+                    session: widget.session.clone(),
+                    session_epoch: widget.session_epoch,
+                    target,
+                    repaint: context.clone(),
+                })
+                .is_some()
+        );
+        let start = egui::pos2(45.0, 60.0);
+        let end = egui::pos2(130.0, 100.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let run = |widget: &mut RuvizPlot, events| {
+            let mut result = None;
+            let _ = context.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    result = Some(widget.show(ui));
+                },
+            );
+            result.unwrap()
+        };
+        run(&mut widget, vec![]);
+        run(
+            &mut widget,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        let drag = run(&mut widget, vec![egui::Event::PointerMoved(end)]);
+        assert!(drag.events.contains(&PlotEvent::BrushStarted));
+        widget.session.apply_input(PlotInputEvent::ShowTooltip {
+            content: "external overlay".to_owned(),
+            position_px: ViewportPoint::new(20.0, 20.0),
+        });
+        assert!(widget.displayed_base_is_current());
+        assert!(!widget.navigation_frame_is_current());
+        let release = run(&mut widget, vec![button(end, false)]);
+        assert!(release.events.contains(&PlotEvent::DragCancelled));
+        assert!(!release.events.contains(&PlotEvent::BrushFinished));
+        assert!(!release.selection_changed);
     }
 
     #[test]
