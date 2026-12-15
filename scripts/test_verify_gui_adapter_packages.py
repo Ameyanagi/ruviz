@@ -165,7 +165,7 @@ class WorkflowContractTests(unittest.TestCase):
             workflow,
         )
         self.assertIn("needs.publish-gui-adapters.result == 'success'", workflow)
-        self.assertIn("softprops/action-gh-release@v2", workflow)
+        self.assertIn("uses: softprops/action-gh-release@", workflow)
         self.assertIn(
             "cargo check --manifest-path adapters/gpui/Cargo.toml --example plot3d_embed --all-features --locked",
             workflow,
