@@ -674,12 +674,11 @@ impl SvgRenderer {
             return;
         }
         let color_str = self.color_to_svg(color);
-        writeln!(
+        let _ = writeln!(
             self.content,
             r#"  <rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="none" stroke="{}" stroke-width="{:.2}"/>"#,
             x, y, width, height, color_str, line_width
-        )
-        .unwrap();
+        );
     }
 
     /// Draw a filled rectangle with no anti-aliased edges.
@@ -835,12 +834,11 @@ impl SvgRenderer {
         let color_str = self.color_to_svg(color);
         let max_radius = (width.min(height) / 2.0).max(0.0);
         let radius = corner_radius.min(max_radius);
-        writeln!(
+        let _ = writeln!(
             self.content,
             r#"  <rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="{:.2}" ry="{:.2}" fill="none" stroke="{}" stroke-width="{:.2}"/>"#,
             x, y, width, height, radius, radius, color_str, line_width
-        )
-        .unwrap();
+        );
     }
 
     /// Draw a line segment
