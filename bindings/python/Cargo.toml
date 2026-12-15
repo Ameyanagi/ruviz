@@ -18,7 +18,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 numpy = "0.24"
-pollster = "0.4"
+pollster = "1.0"
 pyo3 = { version = "0.24", features = ["abi3-py310"] }
 ruviz = { path = "../..", version = "0.15.2", default-features = false, features = ["3d", "parallel", "pdf", "svg"] }
 

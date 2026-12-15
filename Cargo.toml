@@ -135,7 +135,7 @@ bytemuck = { version = "1.25", optional = true }
 # which writes diagnostics into a `String` and only compiles with `termcolor`
 # off. Re-adding it breaks any build combining `gpu` with a wgpu-backed GUI
 # adapter.
-pollster = { version = "0.4", optional = true }
+pollster = { version = "1.0", optional = true }
 futures-intrusive = { version = "0.5", optional = true }
 
 # Logging
