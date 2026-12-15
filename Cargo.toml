@@ -113,7 +113,7 @@ serde = { version = "1.0", features = ["derive"], optional = true }
 rayon = { version = "1.11", optional = true }
 
 # GPU acceleration (optional)
-wgpu = { version = "29.0", optional = true }
+wgpu = { version = "30.0", optional = true }
 bytemuck = { version = "1.25", optional = true }
 # `wgsl_bindgen` is deliberately absent: nothing referenced it (there is no
 # build script, and no source file mentions it), and it pulled `naga_oil` ->
