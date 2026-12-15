@@ -170,7 +170,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1.0"
 anyhow = "1.0"
 criterion = { version = "0.8", features = ["html_reports"] }
-approx = "0.5"
+approx = "0.7"
 tempfile = "3.27"
 rand = "0.10"
 tokio = { version = "1.50", features = ["full"] }
