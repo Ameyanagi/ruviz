@@ -119,7 +119,8 @@ mock.module("../generated/raw/ruviz_web_raw.js", () => ({
   JsPlot: RawPlot,
   ObservableVecF64: Observable,
 }));
-const { createPlot, createObservable, createCanvasSession } = await import("../src/index.ts");
+const { createPlot, createObservable, createCanvasSession, createWorkerSession } =
+  await import("../src/index.ts");
 const { configureNotebookRawModuleSource, NotebookCanvasSession } =
   await import("../src/notebook.ts");
 configureNotebookRawModuleSource(new Uint8Array());
@@ -356,6 +357,23 @@ for (const mode of ["worker", "main-thread"]) {
     plot.dispose();
   });
 }
+
+test("worker preserves edits rendered before the first attachment is acknowledged", async () => {
+  const data = createObservable([1]);
+  const plot = createPlot().line({ x: [0], y: data });
+  const session = await createWorkerSession(new Canvas());
+  const initial = session.setPlot(plot);
+  data.setAt(0, 2);
+  session.render();
+  data.setAt(0, 3);
+  session.render();
+  expect(session.hasPlot()).toBe(false);
+  await initial;
+  expect(await session.exportSvg()).toBe("3");
+  expect(sessions[0].calls).toEqual(["resize", "attach", "refresh"]);
+  session.dispose();
+  plot.dispose();
+});
 
 test("worker renders target the latest requested plot before its acknowledgement", async () => {
   const oldData = createObservable([1]);

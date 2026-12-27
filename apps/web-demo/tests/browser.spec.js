@@ -2666,7 +2666,17 @@ test("worker and fallback exports follow observable edits and preserve the view"
         session = await createWorkerSession(canvas, { fallbackToMainThread: true });
         modes.push(session.mode);
         await Promise.all([plot.renderPng(), plot.renderSvg()]);
-        await session.setPlot(plot);
+        const initial = session.setPlot(plot);
+        if (session.mode === "worker") {
+          y.setAt(0, 0.4);
+          session.render();
+        }
+        await initial;
+        if (session.mode === "worker") {
+          const first = await session.exportSvg();
+          session.render();
+          if (first !== (await session.exportSvg())) throw new Error("first worker edit was lost");
+        }
         await session.setSeriesVisible(1, false);
         session.wheel(-350, 200, 150);
         const before = await session.exportPng();

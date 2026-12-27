@@ -2445,7 +2445,10 @@ export class WorkerSession {
     this.#attachedDataRevision = dataRevision;
     try {
       await pending;
-      if (this.#pendingAttachment === pending) this.#hasPlot = true;
+      if (this.#pendingAttachment === pending) {
+        this.#hasPlot = true;
+        this.#flushRefresh();
+      }
     } catch (error) {
       if (this.#pendingAttachment === pending) {
         this.#hasPlot = false;
@@ -2504,29 +2507,25 @@ export class WorkerSession {
       return;
     }
 
-    if (!this.#canDispatchPlotCommand()) {
-      return;
-    }
-
     const plot = this.#attachedPlot;
     if (
       plot &&
       plot._revision() === this.#attachedRevision &&
       plot._dataRevision() !== this.#attachedDataRevision
     ) {
-      // Collapse a burst of edits into one snapshot. Later commands flush
-      // synchronously so a query or export cannot overtake the refresh.
+      // Coalesce edits even during the first attachment. Its acknowledgement
+      // flushes them before setPlot resolves.
       if (!this.#refreshPending) {
         this.#refreshPending = true;
-        queueMicrotask(() => this.#flushRefresh());
+        if (this.#hasPlot) queueMicrotask(() => this.#flushRefresh());
       }
       return;
     }
-    this.#post("render");
+    if (this.#hasPlot) this.#post("render");
   }
 
   #flushRefresh(): void {
-    if (!this.#refreshPending) return;
+    if (!this.#refreshPending || !this.#hasPlot) return;
     this.#refreshPending = false;
     const plot = this.#attachedPlot;
     if (!plot || plot._revision() !== this.#attachedRevision) return;
