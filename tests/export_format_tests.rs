@@ -453,7 +453,10 @@ fn test_high_resolution_exports() -> std::result::Result<(), Box<dyn std::error:
             name, "raw", width, height
         );
         fs::write(&raw_path, &image.pixels)?;
-        assert_file_non_empty(&raw_path);
+        assert_eq!(
+            fs::metadata(&raw_path)?.len(),
+            u64::from(width) * u64::from(height) * 4
+        );
 
         let size_info = format!(
             "Resolution: {}x{}\nSize: {} MB\nPixels: {}\nBytes: {}",
@@ -473,80 +476,4 @@ fn test_high_resolution_exports() -> std::result::Result<(), Box<dyn std::error:
 
     println!("✅ High Resolution Export Tests Complete");
     Ok(())
-}
-
-/// Master test that runs all export format tests
-#[test]
-fn run_all_export_tests() {
-    println!("\n📤 RUNNING COMPREHENSIVE EXPORT FORMAT TESTS");
-    println!("===============================================");
-
-    type ExportTestFn = fn() -> std::result::Result<(), Box<dyn std::error::Error>>;
-
-    let tests: Vec<(&str, ExportTestFn)> = vec![
-        (
-            "PNG Export",
-            test_png_export as fn() -> std::result::Result<(), Box<dyn std::error::Error>>,
-        ),
-        (
-            "SVG Export",
-            test_svg_export as fn() -> std::result::Result<(), Box<dyn std::error::Error>>,
-        ),
-        (
-            "Raw Data Export",
-            test_raw_data_export as fn() -> std::result::Result<(), Box<dyn std::error::Error>>,
-        ),
-        (
-            "Direct Renderer Exports",
-            test_direct_renderer_exports
-                as fn() -> std::result::Result<(), Box<dyn std::error::Error>>,
-        ),
-        (
-            "All Themes All Formats",
-            test_all_themes_all_formats
-                as fn() -> std::result::Result<(), Box<dyn std::error::Error>>,
-        ),
-        (
-            "Export Format Validation",
-            test_export_format_validation
-                as fn() -> std::result::Result<(), Box<dyn std::error::Error>>,
-        ),
-        (
-            "High Resolution Exports",
-            test_high_resolution_exports
-                as fn() -> std::result::Result<(), Box<dyn std::error::Error>>,
-        ),
-    ];
-
-    let mut passed = 0;
-    let mut failed = 0;
-
-    for (name, test_fn) in tests {
-        match test_fn() {
-            Ok(_) => {
-                println!("✅ {}", name);
-                passed += 1;
-            }
-            Err(e) => {
-                println!("❌ {} - Error: {}", name, e);
-                failed += 1;
-            }
-        }
-    }
-
-    println!("\n📊 EXPORT FORMAT TEST SUMMARY");
-    println!("==============================");
-    println!("✅ Passed: {}", passed);
-    println!("❌ Failed: {}", failed);
-    println!("\n📂 OUTPUT DIRECTORIES:");
-    println!("  • generated/tests/export/png/ - PNG files");
-    println!("  • generated/tests/export/svg/ - SVG files");
-    println!("  • generated/tests/export/raw/ - Raw RGBA data + metadata");
-    println!("  • generated/tests/export/direct/ - Direct SkiaRenderer exports");
-    println!("\n🎯 EXPORT FORMATS TESTED:");
-    println!("  • PNG - Via Plot::save() and SkiaRenderer::save_png()");
-    println!("  • SVG - Via SkiaRenderer::export_svg()");
-    println!("  • Raw RGBA - Via Plot::render() pixel data");
-    println!("  • Direct Rendering - Via SkiaRenderer primitives");
-    println!("\n🔍 Check all files for visual verification!");
 }

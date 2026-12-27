@@ -637,13 +637,10 @@ jobs:
             exit 1
           fi
 
+      # The shared action includes mesa-vulkan-drivers for the GPU tests.
       - name: Install Linux desktop build dependencies
+        timeout-minutes: 15
         uses: ./.github/actions/install-linux-desktop-build-deps
-
-      - name: Install Vulkan software adapter
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2

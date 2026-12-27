@@ -46,11 +46,7 @@ Zed/GPUI patch.
 This keeps the root lockfile and normal core CI free from the large GUI,
 windowing, and renderer dependency graphs.
 
-Initial framework versions:
-
-- egui 0.35;
-- Iced 0.14;
-- Slint 1.17.x.
+The adapters currently target egui 0.35, Iced 0.14 and Slint 1.18.x.
 
 All three are compatible with the project's Rust 1.92 MSRV. Framework app
 shells such as `eframe` belong in dev-dependencies for examples, not in the

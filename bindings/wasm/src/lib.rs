@@ -2860,7 +2860,7 @@ mod wasm {
     }
 
     #[cfg(feature = "3d-gpu")]
-    #[wasm_bindgen]
+    #[wasm_bindgen(js_class = "WebGPU3DCanvasSession")]
     impl WebGpu3DCanvasSession {
         pub async fn create(
             canvas: HtmlCanvasElement,
@@ -2998,7 +2998,7 @@ mod wasm {
     }
 
     #[cfg(feature = "3d-gpu")]
-    #[wasm_bindgen]
+    #[wasm_bindgen(js_class = "OffscreenWebGPU3DCanvasSession")]
     impl OffscreenWebGpu3DCanvasSession {
         pub async fn create(
             canvas: OffscreenCanvas,

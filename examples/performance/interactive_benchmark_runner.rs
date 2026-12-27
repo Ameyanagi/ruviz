@@ -388,7 +388,7 @@ fn hash_f64_sequences<'a>(sequences: impl IntoIterator<Item = &'a [f64]>) -> Str
     for values in sequences {
         update_f64_hash(&mut hasher, values);
     }
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 fn temporal_dataset_hash(dataset_kind: &str, points: usize, x: &[f64]) -> String {

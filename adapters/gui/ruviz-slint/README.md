@@ -36,18 +36,18 @@ model therefore keeps working unchanged, and opts into the cheaper layered
 presentation by stacking `overlay` over `source` and announcing itself from its
 own `init`.
 
-The consumer build script must use Slint `~1.17` and enable its experimental
+The consumer build script must use Slint `~1.18` and enable its experimental
 module support:
 
 ```toml
 [dependencies]
 ruviz-slint = "0.16.0"
-slint = { version = "~1.17", default-features = false, features = [
+slint = { version = "~1.18", default-features = false, features = [
     "std", "compat-1-2", "backend-winit", "renderer-femtovg"
 ] }
 
 [build-dependencies]
-slint-build = { version = "~1.17", features = ["experimental-module-builds"] }
+slint-build = { version = "~1.18", features = ["experimental-module-builds"] }
 ```
 
 ```rust,ignore,reason=requires-consumer-slint-build-context
@@ -58,9 +58,11 @@ fn main() {
 
 No source path is configured by the application. Cargo passes the library
 metadata emitted by `ruviz-slint` to Slint, which resolves `@Ruviz`.
+`ruviz-slint` enables the image decoder and SVG support needed for Slint's
+embedded context-menu icon. The host can still choose its own renderer.
 `experimental-module-builds` is a Slint experimental API and may require a
 small migration when upgrading Slint. This crate stays within the compatible
-`1.17.x` series; applications should still review Slint patch release notes
+`1.18.x` series; applications should still review Slint patch release notes
 because the component-library mechanism is experimental.
 
 ## Rust controller
@@ -141,7 +143,7 @@ Slint composite the base and overlay layers on the GPU, while
 achievable frame rate.
 
 ```toml
-slint = { version = "~1.17", default-features = false, features = [
+slint = { version = "~1.18", default-features = false, features = [
     "std", "compat-1-2", "backend-winit", "renderer-femtovg"
 ] }
 ```
