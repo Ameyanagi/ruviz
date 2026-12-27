@@ -3579,6 +3579,60 @@ fn streaming_respects_series_and_foreground_draw_order() {
 }
 
 #[test]
+fn streaming_append_preserves_inward_ticks_and_spines() {
+    for scatter in [false, true] {
+        let stream = StreamingXY::new(16);
+        stream.push_many([(2.0, 4.0), (4.0, 4.0)]);
+        let mut plot = if scatter {
+            Plot::new()
+                .scatter_streaming(&stream)
+                .color(Color::RED)
+                .marker_size(12.0)
+                .into_plot()
+        } else {
+            Plot::new()
+                .line_streaming(&stream)
+                .color(Color::RED)
+                .line_width(4.0)
+                .into_plot()
+        }
+        .xlim(0., 10.)
+        .ylim(0., 10.)
+        .tick_direction_inside();
+        // The line reaches the long inward tick but stops short of the spine.
+        // The scatter marker straddles the spine itself.
+        plot.display.config.lines.tick_length = 24.0;
+        let session = plot.prepare_interactive();
+        session.render_to_surface(render_target()).unwrap();
+        stream.push(if scatter { 10.0 } else { 9.7 }, 4.0);
+        let appended = session.render_to_surface(render_target()).unwrap();
+        let fresh = plot
+            .prepare_interactive()
+            .render_to_surface(render_target())
+            .unwrap();
+        assert!(!appended.layer_state.used_incremental_data);
+        assert!(appended.layers.base.pixels == fresh.layers.base.pixels);
+    }
+}
+
+#[test]
+fn streaming_subpixel_append_near_axis_stays_incremental_when_no_ink_changes() {
+    let stream = StreamingXY::new(16);
+    stream.push_many([(0., 0.4), (999_999., 0.4)]);
+    let plot: Plot = Plot::new()
+        .line_streaming(&stream)
+        .xlim(0., 1_000_064.)
+        .ylim(0., 1.)
+        .into();
+    let session = plot.prepare_interactive();
+    let first = session.render_to_surface(render_target()).unwrap();
+    stream.push(1_000_001., 0.4);
+    let appended = session.render_to_surface(render_target()).unwrap();
+    assert!(appended.layer_state.used_incremental_data);
+    assert!(first.layers.base.pixels == appended.layers.base.pixels);
+}
+
+#[test]
 fn streaming_sessions_retain_displayed_blocks_through_batched_appends_and_replacement() {
     let stream = StreamingXY::new(4096);
     stream.push_many((0..1024).map(|i| (i as f64, 1.0)));

@@ -3923,7 +3923,9 @@ impl InteractivePlotSession {
             return Ok(None);
         }
 
-        let layer = apply_streaming_draw_ops(&cached.layer, geometry, &draw_ops)?;
+        let Some(layer) = apply_streaming_draw_ops(&cached.layer, geometry, &draw_ops)? else {
+            return Ok(None);
+        };
         let displayed_data = DisplayedFrameData::capture(source_plot, frame);
         let point_hit_index = Arc::new(OnceLock::new());
         let streaming_watermarks = StreamingFrameWatermarks::capture(frame);
@@ -5016,20 +5018,16 @@ fn compute_plot_layout_from_frame(
 
     let plot_area_rect = Plot::plot_area_from_layout(&layout)?;
 
-    // Inward tick marks and the axis spine sit just inside the plot area;
-    // a translated preview must leave that band to the frame's own axes.
-    let tick_inward_logical = match layout_plot.layout.tick_config.direction {
-        crate::core::plot::config::TickDirection::Inside => 5.0,
-        crate::core::plot::config::TickDirection::InOut => 2.5,
+    // The frame is painted over the data. Keep its actual tick length and
+    // spine width clear during both pan previews and streaming appends.
+    let (axis_width, major_tick, minor_tick, _, _) = layout_plot.axis_tick_metrics_px();
+    let tick_length = major_tick.max(minor_tick);
+    let tick_inward = match layout_plot.layout.tick_config.direction {
+        crate::core::plot::config::TickDirection::Inside => tick_length,
+        crate::core::plot::config::TickDirection::InOut => tick_length / 2.0,
         crate::core::plot::config::TickDirection::Outside => 0.0,
     };
-    let axis_inset_px = layout_plot
-        .render_scale()
-        .logical_pixels_to_pixels(tick_inward_logical)
-        + layout_plot
-            .render_scale()
-            .points_to_pixels(layout_plot.display.config.lines.axis_width)
-        + 1.0;
+    let axis_inset_px = tick_inward + axis_width + 1.0;
 
     Ok(ComputedSessionLayout {
         plot_area_rect,

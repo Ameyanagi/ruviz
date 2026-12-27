@@ -152,7 +152,7 @@ pub(super) fn apply_streaming_draw_ops(
     base: &RenderedLayer,
     geometry: &GeometrySnapshot,
     draw_ops: &[StreamingDrawOp],
-) -> Result<RenderedLayer> {
+) -> Result<Option<RenderedLayer>> {
     debug_assert_eq!(base.alpha_mode(), super::super::AlphaMode::Premultiplied);
     let size = tiny_skia::IntSize::from_wh(base.width(), base.height()).ok_or(
         PlottingError::InvalidData {
@@ -200,11 +200,42 @@ pub(super) fn apply_streaming_draw_ops(
         }
     }
 
-    Ok(RenderedLayer::from_premultiplied_pixels(
+    // A full draw puts the spines and ticks above the series. If the append
+    // altered their band, redraw in that order. Compare only the border so
+    // subpixel appends at the edge that deposited no ink stay incremental.
+    let Some(area) = geometry
+        .plot_area
+        .round_out()
+        .and_then(|rect| rect.intersect(&size.to_int_rect(0, 0)))
+    else {
+        return Ok(None);
+    };
+    let inset = geometry.axis_inset_px.ceil() as i32;
+    let Some(inner) = area.inset(inset, inset) else {
+        return Ok(None);
+    };
+    let stride = base.width() as usize * 4;
+    for y in area.top()..area.bottom() {
+        let changed = |left: i32, right: i32| {
+            let row = y as usize * stride;
+            let bytes = row + left as usize * 4..row + right as usize * 4;
+            base.pixels()[bytes.clone()] != pixmap.data()[bytes]
+        };
+        let touched = if y < inner.top() || y >= inner.bottom() {
+            changed(area.left(), area.right())
+        } else {
+            changed(area.left(), inner.left()) || changed(inner.right(), area.right())
+        };
+        if touched {
+            return Ok(None);
+        }
+    }
+
+    Ok(Some(RenderedLayer::from_premultiplied_pixels(
         base.width(),
         base.height(),
         pixmap.take(),
-    ))
+    )))
 }
 
 pub(super) fn draw_incremental_polyline(
