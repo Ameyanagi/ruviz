@@ -1980,6 +1980,26 @@ fn test_inflight_dirty_marks_survive_render_clear() {
 }
 
 #[test]
+fn delayed_notification_does_not_invalidate_an_already_rendered_change() {
+    let plot: Plot = Plot::new().line(&[0.0, 1.0], &[0.0, 1.0]).into();
+    let session = plot.prepare_interactive();
+    let before = session.render_to_surface_stamped(render_target()).unwrap();
+    let revision = session.change_revision();
+
+    // A renderer may run after the mutation releases its locks but before
+    // the mutating thread dispatches the corresponding notification.
+    session.record_mutation(&[DirtyDomain::Overlay]);
+    assert!(!session.is_render_stamp_current(before.render_stamp()));
+    let after = session.render_to_surface_stamped(render_target()).unwrap();
+    assert!(session.is_render_stamp_current(after.render_stamp()));
+
+    session.inner.change_hub.notify();
+    assert!(session.change_revision() > revision);
+    assert!(session.is_render_stamp_current(after.render_stamp()));
+    assert!(!session.is_render_stamp_current(before.render_stamp()));
+}
+
+#[test]
 fn test_state_mutation_and_dirty_publication_are_atomic_to_render_snapshot() {
     let plot: Plot = Plot::new()
         .line(&[0.0, 1.0, 2.0], &[0.0, 1.0, 4.0])

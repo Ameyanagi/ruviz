@@ -270,14 +270,12 @@ impl Drop for InteractiveChangeSubscription {
 
 /// Opaque identity of a fully committed interactive frame.
 ///
-/// A stamp binds the frame to its originating session, published base image,
-/// and change revision. Use [`InteractivePlotSession::is_render_stamp_current`]
-/// rather than interpreting the stamp.
+/// A stamp identifies the session, published base image, and state and data
+/// captured by the renderer. Check it with [`InteractivePlotSession::is_render_stamp_current`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct InteractiveRenderStamp {
     session_token: u64,
     base_generation: u64,
-    change_revision: InteractiveChangeRevision,
     mutation_epoch: u64,
     dirty_epoch: u64,
 }
@@ -896,7 +894,6 @@ struct InteractivePlotSessionInner {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct RenderEpoch {
     output: FrameOutput,
-    revision: InteractiveChangeRevision,
     mutation: u64,
     dirty: u64,
 }
@@ -1960,8 +1957,7 @@ impl InteractivePlotSession {
             && Some(stamp.session_token) == self.inner.session_token
             && stamp.mutation_epoch == self.inner.mutation_epoch.load(Ordering::Acquire)
             && (!require_latest
-                || (stamp.dirty_epoch == self.inner.dirty_epoch.load(Ordering::Acquire)
-                    && stamp.change_revision == self.change_revision_raw()))
+                || stamp.dirty_epoch == self.inner.dirty_epoch.load(Ordering::Acquire))
             && state.base_cache.as_ref().map(|cache| cache.generation)
                 == Some(stamp.base_generation)
     }
@@ -2814,9 +2810,10 @@ impl InteractivePlotSession {
         (
             state.clone(),
             *dirty,
+            // The epochs advance with the dirty flags. Subscriber revisions
+            // advance after unlocking, possibly after this frame has rendered.
             RenderEpoch {
                 output,
-                revision: self.change_revision_raw(),
                 mutation: self.inner.mutation_epoch.load(Ordering::Acquire),
                 dirty: self.inner.dirty_epoch.load(Ordering::Acquire),
             },
@@ -3871,7 +3868,6 @@ impl InteractivePlotSession {
         Ok(InteractiveRenderStamp {
             session_token,
             base_generation: generation,
-            change_revision: expected_epoch.revision,
             mutation_epoch: expected_epoch.mutation,
             dirty_epoch: expected_epoch.dirty,
         })
