@@ -177,13 +177,13 @@ class Canvas {
     this.captured = null;
     this.emit("lostpointercapture");
   }
-  emit(type, clientX = 0) {
+  emit(type, clientX = 0, deltaY = 5) {
     this.listeners.get(type)?.({
       pointerId: 1,
       clientX,
       clientY: 5,
       button: 0,
-      deltaY: 5,
+      deltaY,
       preventDefault() {},
     });
   }
@@ -323,6 +323,8 @@ for (const mode of ["worker", "main-thread"]) {
     expect(frames.size).toBe(1);
     for (const frame of frames.values()) frame();
     for (let i = 0; i < 5; i++) canvas.emit("wheel");
+    canvas.emit("wheel", 10, -120);
+    canvas.emit("wheel", 10, 120);
     expect(frames.size).toBe(1);
     canvas.emit("pointerdown");
     canvas.emit("pointermove", 52);
@@ -339,6 +341,8 @@ for (const mode of ["worker", "main-thread"]) {
       "attach",
       ["move", 49],
       ["wheel", 25, 0, 5],
+      ["wheel", -120, 10, 5],
+      ["wheel", 120, 10, 5],
       "down",
       ["move", 52],
       "up",
@@ -406,7 +410,9 @@ test("notebook wheel batches preserve anchors, zoom limits and input order", asy
   session.wheel(700, 10, 20);
   session.wheel(500, 10, 20);
   session.wheel(120, 10, 20);
+  session.wheel(120, 30, 20);
   session.wheel(-120, 30, 20);
+  session.wheel(120, 30, 20);
   session.wheel(60, 30, 40);
   session.pointerMove(50, 40);
   session.pointerUp(50, 40, 0);
@@ -415,7 +421,9 @@ test("notebook wheel batches preserve anchors, zoom limits and input order", asy
     "attach",
     ["wheel", 1200, 10, 20],
     ["wheel", 120, 10, 20],
+    ["wheel", 120, 30, 20],
     ["wheel", -120, 30, 20],
+    ["wheel", 120, 30, 20],
     ["wheel", 60, 30, 40],
     ["move", 50],
     "up",

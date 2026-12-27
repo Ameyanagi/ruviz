@@ -2642,6 +2642,59 @@ test("interactive benchmark normalizes the intended line and scatter domains", a
   expect(domains.scatter).toEqual([0, 1]);
 });
 
+test("worker selection and hover follow a moving point across data refreshes", async ({ page }) => {
+  await waitForDemoReady(page);
+  const result = await page.evaluate(async () => {
+    const { createCanvasSession, createWorkerSession, createPlot, createObservable } =
+      window.__ruvizDemo.sdk;
+    const options = { autoResize: false, bindInput: false };
+    const reference = await createCanvasSession(document.createElement("canvas"), options);
+    const worker = await createWorkerSession(document.createElement("canvas"), options);
+    const y = createObservable([0, 0.25, 1]);
+    const plot = createPlot()
+      .line({ x: [0, 1, 2], y })
+      .xlim(0, 2)
+      .ylim(0, 1);
+    try {
+      for (const session of [reference, worker]) {
+        session.resize(320, 240, 1);
+        await session.setPlot(plot);
+      }
+      const inspectPoint = (session) => {
+        for (let x = 0; x < 320; x += 6) {
+          for (let y = 0; y < 240; y += 6) {
+            if (reference.hitAt(x, y)?.pointIndex !== 1) continue;
+            session.pointerDown(x, y, 0);
+            session.pointerUp(x, y, 0);
+            session.pointerMove(x, y);
+            return;
+          }
+        }
+        throw new Error("middle point was not found");
+      };
+      inspectPoint(worker);
+      y.setAt(1, 0.75);
+      worker.render();
+      reference.render();
+      inspectPoint(reference);
+      const matches = async () => {
+        const a = await reference.exportPng();
+        const b = await worker.exportPng();
+        return a.length === b.length && a.every((byte, i) => byte === b[i]);
+      };
+      const hover = await matches();
+      reference.pointerLeave();
+      worker.pointerLeave();
+      return { hover, selection: await matches() };
+    } finally {
+      reference.dispose();
+      worker.dispose();
+      plot.dispose();
+    }
+  });
+  expect(result).toEqual({ hover: true, selection: true });
+});
+
 test("worker and fallback exports follow observable edits and preserve the view", async ({
   page,
   browserName,

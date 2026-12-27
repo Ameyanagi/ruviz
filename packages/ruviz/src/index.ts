@@ -525,12 +525,13 @@ function attachCanvasEvents(
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
     const { x, y } = pointerPosition(canvas, event);
-    // Zoom around each distinct anchor. The raw session clamps each
-    // wheel command to ten 120-unit steps.
+    // Opposite deltas may not cancel at a zoom limit. The raw session
+    // also clamps each wheel command to ten 120-unit steps.
     if (
       pendingWheel &&
       (pendingWheel.x !== x ||
         pendingWheel.y !== y ||
+        pendingWheel.delta * event.deltaY < 0 ||
         Math.abs(pendingWheel.delta + event.deltaY) > 1200)
     ) {
       flushInput();

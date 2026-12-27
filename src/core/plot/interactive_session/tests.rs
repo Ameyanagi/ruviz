@@ -3967,6 +3967,48 @@ fn test_viewport_snapshot_on_initially_empty_stream() {
 }
 
 #[test]
+fn data_refresh_moves_point_overlays_and_clears_missing_hits() {
+    let scatter = |x: &[f64], y: &[f64]| -> Plot {
+        Plot::new()
+            .scatter(&x, &y)
+            .xlim(0.0, 3.0)
+            .ylim(0.0, 3.0)
+            .into()
+    };
+    let session = scatter(&[1.0, 2.0], &[1.0, 1.0]).prepare_interactive();
+    session.render_to_surface(render_target()).unwrap();
+    let position_px = session
+        .data_to_screen(ViewportPoint::new(2.0, 1.0))
+        .unwrap()
+        .unwrap();
+    session.apply_input(PlotInputEvent::SelectAt { position_px });
+    session.apply_input(PlotInputEvent::Hover { position_px });
+
+    let moved = session.prepare_data_refresh(&scatter(&[1.0, 2.0], &[1.0, 2.0]));
+    moved.render_to_surface(render_target()).unwrap();
+    let new_position = moved
+        .data_to_screen(ViewportPoint::new(2.0, 2.0))
+        .unwrap()
+        .unwrap();
+    {
+        let state = lock_recover(&moved.inner.state);
+        assert_eq!(state.selected.len(), 1);
+        assert_eq!(state.hovered.as_ref(), state.selected.first());
+        assert!(matches!(state.selected[0], HitResult::SeriesPoint {
+            point_index: 1, data_position, screen_position, ..
+        } if data_position == ViewportPoint::new(2.0, 2.0) && screen_position == new_position));
+        assert_eq!(state.tooltip.as_ref().unwrap().position_px, new_position);
+    }
+
+    let shorter = moved.prepare_data_refresh(&scatter(&[1.0], &[1.0]));
+    shorter.render_to_surface(render_target()).unwrap();
+    let state = lock_recover(&shorter.inner.state);
+    assert!(state.selected.is_empty());
+    assert!(state.hovered.is_none());
+    assert!(state.tooltip.is_none());
+}
+
+#[test]
 fn test_hover_and_selection_refresh_after_view_change() {
     let plot: Plot = Plot::new()
         .line(&[0.0, 5.0, 10.0], &[0.0, 5.0, 10.0])

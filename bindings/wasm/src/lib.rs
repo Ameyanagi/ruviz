@@ -1816,31 +1816,13 @@ mod wasm {
         }
 
         fn set_plot(&mut self, plot: Plot, keep_view: bool) {
-            let session = plot.prepare_interactive();
-            self.configure_session(&session);
-            if keep_view && let Some(previous) = &self.session {
-                let view = previous.view_bounds_snapshot();
-                if view.visible_bounds != view.base_bounds {
-                    session.defer_visible_bounds_restore(view.visible_bounds);
-                }
-                for index in 0..session.series_count().min(previous.series_count()) {
-                    if !previous.series_visible(index) {
-                        session.set_series_visible(index, false);
-                    }
-                }
-                // Pan deltas live in BrowserSession. The brush overlay belongs
-                // to the interactive session and must follow the replacement.
-                if let Some(DragMode::ZoomRect { anchor, current }) = self.drag {
-                    session.apply_input(PlotInputEvent::BrushStart {
-                        position_px: anchor,
-                    });
-                    if let Some(position_px) = current {
-                        session.apply_input(PlotInputEvent::BrushMove { position_px });
-                    }
-                }
+            let session = if keep_view && let Some(previous) = &self.session {
+                previous.prepare_data_refresh(&plot)
             } else {
                 self.drag = None;
-            }
+                plot.prepare_interactive()
+            };
+            self.configure_session(&session);
             self.plot = Some(plot);
             self.session = Some(session);
             self.mark_frame_dirty();
@@ -3138,7 +3120,7 @@ mod wasm {
             self.render()
         }
 
-        /// Refresh data from the same plot while preserving zoom and hidden series.
+        /// Refresh the same plot's data, preserving the view, hidden series, brush, hover and selection.
         pub fn set_plot_keep_view(&mut self, plot: &JsPlot) -> Result<(), JsValue> {
             self.browser.set_plot(plot.inner.clone(), true);
             self.render()
@@ -3297,7 +3279,7 @@ mod wasm {
             self.render()
         }
 
-        /// Refresh data from the same plot while preserving zoom and hidden series.
+        /// Refresh the same plot's data, preserving the view, hidden series, brush, hover and selection.
         pub fn set_plot_keep_view(&mut self, plot: &JsPlot) -> Result<(), JsValue> {
             self.browser.set_plot(plot.inner.clone(), true);
             self.render()

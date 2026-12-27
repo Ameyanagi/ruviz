@@ -699,11 +699,13 @@ export class NotebookCanvasSession {
       return;
     }
 
-    // Preserve each zoom anchor and the raw session's ten-step limit.
+    // Opposite deltas may not cancel at a zoom limit. The raw session
+    // also clamps each wheel command to ten 120-unit steps.
     if (
       this.#pendingWheel &&
       (this.#pendingWheel.x !== x ||
         this.#pendingWheel.y !== y ||
+        this.#pendingWheel.deltaY * deltaY < 0 ||
         Math.abs(this.#pendingWheel.deltaY + deltaY) > 1200)
     ) {
       this.#flushPendingInput();

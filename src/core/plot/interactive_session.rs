@@ -1776,6 +1776,34 @@ impl InteractivePlotSession {
         &self.inner.prepared
     }
 
+    /// Prepares a replacement session for new data with the same series and point ordering.
+    /// The first render resolves the old hits against the new geometry and drops missing points.
+    #[doc(hidden)]
+    pub fn prepare_data_refresh(&self, plot: &Plot) -> Self {
+        self.repair_poisoned_session();
+        let next = plot.prepare_interactive();
+        {
+            let current = lock_recover(&self.inner.state);
+            let mut state = lock_recover(&next.inner.state);
+            state.pending_visible_restore = current.pending_visible_restore.or_else(|| {
+                (current.visible_bounds != current.base_bounds).then_some(current.visible_bounds)
+            });
+            state
+                .hidden_series
+                .extend(current.hidden_series.range(..next.series_count()).copied());
+            state.brush_anchor = current.brush_anchor;
+            if current.brush_anchor.is_some() {
+                state.brushed_region = current.brushed_region;
+            }
+            state.hovered.clone_from(&current.hovered);
+            state.selected.clone_from(&current.selected);
+            if current.tooltip_source == Some(TooltipSource::Hover) {
+                state.tooltip_source = Some(TooltipSource::Hover);
+            }
+        }
+        next
+    }
+
     /// Adds a session-owned annotation to the interactive overlay.
     pub fn add_annotation(&self, annotation: Annotation) -> Result<AnnotationId> {
         self.repair_poisoned_session();
