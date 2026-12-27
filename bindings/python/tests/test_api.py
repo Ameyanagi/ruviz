@@ -1344,11 +1344,21 @@ def test_native_handle_validates_numeric_style_ranges(method, args, style, messa
         getattr(handle, method)(*args, style)
 
 
-def test_native_handle_rejects_zero_dpi() -> None:
+@pytest.mark.parametrize("dpi", [0, 1, 71])
+def test_native_handle_rejects_clamped_dpi(dpi: int) -> None:
     handle = ruviz._native.NativePlotHandle()
 
-    with pytest.raises(ValueError, match="plot dpi must be an integer greater than zero"):
-        handle.dpi(0)
+    with pytest.raises(ValueError, match="plot dpi must be an integer between 72 and 4294967295"):
+        handle.dpi(dpi)
+
+
+@pytest.mark.parametrize("dpi", [72, 300])
+def test_native_handle_dpi_scales_export(dpi: int) -> None:
+    handle = ruviz._native.NativePlotHandle()
+    handle.size(4.0, 3.0)
+    handle.dpi(dpi)
+    handle.line([0.0, 1.0], [0.0, 1.0], {})
+    assert _png_size(handle.render_png_bytes()) == (4 * dpi, 3 * dpi)
 
 
 MARKER_ALIAS_CASES = sorted(ruviz._api._MARKER_ALIASES.items())

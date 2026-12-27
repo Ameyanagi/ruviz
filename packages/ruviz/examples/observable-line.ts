@@ -27,7 +27,7 @@ export const example: PlotExampleDefinition = {
 
     return () => {
       window.clearInterval(timer);
-      session.destroy();
+      session.dispose();
     };
   },
 };

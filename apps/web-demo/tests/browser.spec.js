@@ -267,6 +267,7 @@ test("python widget bundle renders when loaded from a blob-backed module", async
     const waitForCanvasChange = async (canvas, previousData) => {
       for (let attempt = 0; attempt < 120; attempt += 1) {
         await waitForNextPaint();
+        if (getComputedStyle(canvas).visibility !== "visible") continue;
         const currentData = canvas.toDataURL("image/png");
 
         if (previousData === undefined) {
@@ -326,6 +327,9 @@ test("python widget bundle renders when loaded from a blob-backed module", async
 
     const moduleUrl = URL.createObjectURL(new Blob([widgetSource], { type: "text/javascript" }));
 
+    const initialBodyBackground = getComputedStyle(document.body).backgroundColor;
+    const initialHtmlBackground = getComputedStyle(document.documentElement).backgroundColor;
+
     try {
       const mod = await import(moduleUrl);
       const cleanup = mod.default.render({ model, el: mount });
@@ -370,6 +374,8 @@ test("python widget bundle renders when loaded from a blob-backed module", async
       return {
         bodyBackground,
         htmlBackground,
+        initialBodyBackground,
+        initialHtmlBackground,
         initialBox,
         initialHostBox,
         initialShellBox,
@@ -411,8 +417,8 @@ test("python widget bundle renders when loaded from a blob-backed module", async
   expect(result.updatedShellBox.width).toBeCloseTo(360, 0);
   expect(result.updatedShellBox.height).toBeCloseTo(result.updatedHostBox.height, 0);
   expect(result.shellBackground).toContain("0, 0, 0, 0");
-  expect(result.bodyBackground).toContain("0, 0, 0, 0");
-  expect(result.htmlBackground).toContain("0, 0, 0, 0");
+  expect(result.bodyBackground).toBe(result.initialBodyBackground);
+  expect(result.htmlBackground).toBe(result.initialHtmlBackground);
   expect(result.shrunkImage).not.toEqual(result.updatedImage);
 });
 
@@ -1001,6 +1007,7 @@ test("python widget bundle handles a single-point sine signal snapshot", async (
     const waitForCanvasChange = async (canvas) => {
       for (let attempt = 0; attempt < 120; attempt += 1) {
         await waitForNextPaint();
+        if (getComputedStyle(canvas).visibility !== "visible") continue;
         const currentData = canvas.toDataURL("image/png");
         const blankCanvas = document.createElement("canvas");
         blankCanvas.width = canvas.width;
@@ -1143,6 +1150,7 @@ test("python widget bundle applies per-series style and plot-level settings", as
     const waitForCanvasChange = async (canvas, previousData) => {
       for (let attempt = 0; attempt < 120; attempt += 1) {
         await waitForNextPaint();
+        if (getComputedStyle(canvas).visibility !== "visible") continue;
         const currentData = canvas.toDataURL("image/png");
 
         if (previousData === undefined) {
@@ -1231,6 +1239,7 @@ test("python widget bundle renders representative large snapshots without blacki
     const waitForCanvasChange = async (canvas, previousData) => {
       for (let attempt = 0; attempt < 180; attempt += 1) {
         await waitForNextPaint();
+        if (getComputedStyle(canvas).visibility !== "visible") continue;
         const currentData = canvas.toDataURL("image/png");
         if (previousData === undefined) {
           const blankCanvas = document.createElement("canvas");
@@ -1970,4 +1979,722 @@ test("keyboard series controls and explicit detach preserve the session lifecycl
   await page.keyboard.press("Enter");
   const after = await page.locator("#main-canvas").screenshot();
   expect(after.equals(before)).toBe(false);
+});
+
+test("python widget bundle preserves physical sizeIn aspect ratio and precedence", async ({
+  page,
+}) => {
+  await waitForDemoReady(page);
+
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      consoleErrors.push(message.text());
+    }
+  });
+  page.on("pageerror", (error) => {
+    pageErrors.push(String(error));
+  });
+
+  const result = await page.evaluate(async (widgetSource) => {
+    const buildSnapshot = (overrides) => ({
+      title: "physical size widget",
+      xLabel: "x",
+      yLabel: "y",
+      series: [
+        {
+          kind: "line",
+          x: { kind: "static", values: [0, 1, 2, 3] },
+          y: { kind: "static", values: [0, 1, 0.5, 1.5] },
+        },
+      ],
+      ...overrides,
+    });
+
+    const listeners = new Map();
+    const model = {
+      snapshot: buildSnapshot({ sizeIn: [8, 3], dpi: 100 }),
+      get(name) {
+        return name === "snapshot" ? this.snapshot : undefined;
+      },
+      on(name, callback) {
+        const callbacks = listeners.get(name) ?? [];
+        callbacks.push(callback);
+        listeners.set(name, callbacks);
+      },
+      off(name, callback) {
+        listeners.set(
+          name,
+          (listeners.get(name) ?? []).filter((entry) => entry !== callback),
+        );
+      },
+      setSnapshot(snapshot) {
+        this.snapshot = snapshot;
+        for (const callback of listeners.get("change:snapshot") ?? []) {
+          callback();
+        }
+      },
+    };
+
+    const waitForElementBox = async (element, expectedWidth, expectedHeight) => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const rect = element.getBoundingClientRect();
+        if (
+          Math.abs(rect.width - expectedWidth) <= 1.5 &&
+          Math.abs(rect.height - expectedHeight) <= 1.5
+        ) {
+          return { width: rect.width, height: rect.height };
+        }
+      }
+      const rect = element.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    };
+
+    const frame = document.createElement("div");
+    frame.style.width = "1000px";
+    document.body.appendChild(frame);
+
+    const mount = document.createElement("div");
+    frame.appendChild(mount);
+
+    const moduleUrl = URL.createObjectURL(new Blob([widgetSource], { type: "text/javascript" }));
+    try {
+      const mod = await import(moduleUrl);
+      const cleanup = mod.default.render({ model, el: mount });
+      const viewport = mount.querySelector("[data-ruviz-widget-viewport='true']");
+      if (!(viewport instanceof HTMLDivElement)) {
+        throw new Error("widget bundle did not create a viewport");
+      }
+
+      const physicalBox = await waitForElementBox(viewport, 800, 300);
+
+      frame.style.width = "600px";
+      const cappedBox = await waitForElementBox(viewport, 600, 225);
+
+      frame.style.width = "1000px";
+      model.setSnapshot(buildSnapshot({ sizePx: [400, 400], sizeIn: [6, 2], dpi: 300 }));
+      const precedenceBox = await waitForElementBox(viewport, 600, 200);
+
+      const handle = mount.querySelector("[data-ruviz-widget-resize-handle='true']");
+      if (!(handle instanceof HTMLElement)) {
+        throw new Error("widget bundle did not create a resize handle");
+      }
+      handle.focus();
+      handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      const overrideBox = await waitForElementBox(viewport, 624, 200);
+
+      if (typeof cleanup === "function") {
+        cleanup();
+      }
+      frame.remove();
+      return { physicalBox, cappedBox, precedenceBox, overrideBox };
+    } finally {
+      URL.revokeObjectURL(moduleUrl);
+    }
+  }, PYTHON_WIDGET_BUNDLE);
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(result.physicalBox.width).toBeCloseTo(800, 0);
+  expect(result.physicalBox.height).toBeCloseTo(300, 0);
+  expect(result.cappedBox.width).toBeCloseTo(600, 0);
+  expect(result.cappedBox.height).toBeCloseTo(225, 0);
+  expect(result.precedenceBox.width).toBeCloseTo(600, 0);
+  expect(result.precedenceBox.height).toBeCloseTo(200, 0);
+  expect(result.overrideBox.width).toBeCloseTo(624, 0);
+  expect(result.overrideBox.height).toBeCloseTo(200, 0);
+});
+
+test("python widget bundle scopes surface styles in dark notebooks and restores on unmount", async ({
+  page,
+}) => {
+  await waitForDemoReady(page);
+
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      consoleErrors.push(message.text());
+    }
+  });
+  page.on("pageerror", (error) => {
+    pageErrors.push(String(error));
+  });
+
+  const result = await page.evaluate(async (widgetSource) => {
+    const snapshot = {
+      sizePx: [400, 240],
+      title: "dark notebook widget",
+      series: [
+        {
+          kind: "line",
+          x: { kind: "static", values: [0, 1, 2] },
+          y: { kind: "static", values: [0, 1, 0] },
+        },
+      ],
+    };
+    const model = {
+      snapshot,
+      get(name) {
+        return name === "snapshot" ? this.snapshot : undefined;
+      },
+      on() {},
+      off() {},
+    };
+
+    const previousBodyBg = document.body.style.backgroundColor;
+    document.body.style.backgroundColor = "rgb(17, 24, 39)";
+
+    const notebook = document.createElement("div");
+    notebook.style.backgroundColor = "rgb(17, 24, 39)";
+    notebook.style.color = "rgb(248, 250, 252)";
+    notebook.style.padding = "12px";
+
+    const siblingOutput = document.createElement("div");
+    siblingOutput.textContent = "Other notebook output";
+    siblingOutput.style.backgroundColor = "rgb(30, 41, 59)";
+
+    const cellWrapper = document.createElement("div");
+    cellWrapper.style.backgroundColor = "rgb(255, 255, 255)";
+    const mount = document.createElement("div");
+    cellWrapper.appendChild(mount);
+    notebook.append(siblingOutput, cellWrapper);
+    document.body.appendChild(notebook);
+
+    const moduleUrl = URL.createObjectURL(new Blob([widgetSource], { type: "text/javascript" }));
+    try {
+      const mod = await import(moduleUrl);
+      const cleanup = mod.default.render({ model, el: mount });
+
+      const mountedBodyBg = getComputedStyle(document.body).backgroundColor;
+      const mountedNotebookBg = getComputedStyle(notebook).backgroundColor;
+      const mountedSiblingBg = getComputedStyle(siblingOutput).backgroundColor;
+      const mountedCellBg = getComputedStyle(cellWrapper).backgroundColor;
+      const documentStylePresentInShared = Boolean(
+        document.getElementById("ruviz-widget-document-surface-style"),
+      );
+
+      cleanup();
+
+      const unmountedBodyBg = getComputedStyle(document.body).backgroundColor;
+      const unmountedCellBg = getComputedStyle(cellWrapper).backgroundColor;
+      const hostAttrAfterCleanup = mount.getAttribute("data-ruviz-widget-host");
+      const shellAttrAfterCleanup = cellWrapper.getAttribute("data-ruviz-widget-shell");
+      const remainingChildren = mount.childElementCount;
+      const scopedStyleAfterCleanup = Boolean(
+        document.getElementById("ruviz-widget-surface-style"),
+      );
+
+      // Verify isolated iframe host does get document-level transparency and cleans it up.
+      const iframe = document.createElement("iframe");
+      iframe.style.width = "500px";
+      iframe.style.height = "320px";
+      document.body.appendChild(iframe);
+      const iframeDoc = iframe.contentDocument;
+      iframeDoc.body.style.backgroundColor = "rgb(255, 255, 255)";
+      const iframeMount = iframeDoc.createElement("div");
+      iframeDoc.body.appendChild(iframeMount);
+      const iframeCleanup = mod.default.render({ model, el: iframeMount });
+      const iframeBodyWhileMounted = iframe.contentWindow.getComputedStyle(
+        iframeDoc.body,
+      ).backgroundColor;
+      const iframeDocStyleWhileMounted = Boolean(
+        iframeDoc.getElementById("ruviz-widget-document-surface-style"),
+      );
+      iframeCleanup();
+      const iframeBodyAfterUnmount = iframe.contentWindow.getComputedStyle(
+        iframeDoc.body,
+      ).backgroundColor;
+      const iframeDocStyleAfterUnmount = Boolean(
+        iframeDoc.getElementById("ruviz-widget-document-surface-style"),
+      );
+
+      iframe.remove();
+      notebook.remove();
+      document.body.style.backgroundColor = previousBodyBg;
+
+      return {
+        mountedBodyBg,
+        mountedNotebookBg,
+        mountedSiblingBg,
+        mountedCellBg,
+        documentStylePresentInShared,
+        unmountedBodyBg,
+        unmountedCellBg,
+        hostAttrAfterCleanup,
+        shellAttrAfterCleanup,
+        remainingChildren,
+        scopedStyleAfterCleanup,
+        iframeBodyWhileMounted,
+        iframeDocStyleWhileMounted,
+        iframeBodyAfterUnmount,
+        iframeDocStyleAfterUnmount,
+      };
+    } finally {
+      URL.revokeObjectURL(moduleUrl);
+    }
+  }, PYTHON_WIDGET_BUNDLE);
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+  expect(result.mountedBodyBg).toBe("rgb(17, 24, 39)");
+  expect(result.mountedNotebookBg).toBe("rgb(17, 24, 39)");
+  expect(result.mountedSiblingBg).toBe("rgb(30, 41, 59)");
+  expect(result.mountedCellBg).toContain("0, 0, 0, 0");
+  expect(result.documentStylePresentInShared).toBe(false);
+  expect(result.unmountedBodyBg).toBe("rgb(17, 24, 39)");
+  expect(result.unmountedCellBg).toBe("rgb(255, 255, 255)");
+  expect(result.hostAttrAfterCleanup).toBeNull();
+  expect(result.shellAttrAfterCleanup).toBeNull();
+  expect(result.remainingChildren).toBe(0);
+  expect(result.scopedStyleAfterCleanup).toBe(false);
+  expect(result.iframeDocStyleWhileMounted).toBe(true);
+  expect(result.iframeBodyWhileMounted).toContain("0, 0, 0, 0");
+  expect(result.iframeDocStyleAfterUnmount).toBe(false);
+  expect(result.iframeBodyAfterUnmount).toBe("rgb(255, 255, 255)");
+});
+
+test("python widget bundle supports keyboard actions, reset view, canvas label, and keyboard resize", async ({
+  page,
+}) => {
+  await waitForDemoReady(page);
+
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      consoleErrors.push(message.text());
+    }
+  });
+  page.on("pageerror", (error) => {
+    pageErrors.push(String(error));
+  });
+
+  await page.evaluate(async (widgetSource) => {
+    const buildSnapshot = (title, values) => ({
+      sizePx: [480, 300],
+      title,
+      xLabel: "x",
+      yLabel: "y",
+      series: [
+        {
+          kind: "line",
+          x: { kind: "static", values: values.map((_, index) => index) },
+          y: { kind: "static", values },
+        },
+      ],
+    });
+
+    const listeners = new Map();
+    const model = {
+      snapshot: buildSnapshot("Keyboard Accessible Plot", [0.1, 0.9, 0.2, 1.1, 0.4]),
+      get(name) {
+        return name === "snapshot" ? this.snapshot : undefined;
+      },
+      on(name, callback) {
+        const callbacks = listeners.get(name) ?? [];
+        callbacks.push(callback);
+        listeners.set(name, callbacks);
+      },
+      off(name, callback) {
+        listeners.set(
+          name,
+          (listeners.get(name) ?? []).filter((entry) => entry !== callback),
+        );
+      },
+      setSnapshot(snapshot) {
+        this.snapshot = snapshot;
+        for (const callback of listeners.get("change:snapshot") ?? []) {
+          callback();
+        }
+      },
+    };
+
+    const mount = document.createElement("div");
+    mount.id = "python-widget-keyboard-host";
+    mount.style.width = "720px";
+    document.body.appendChild(mount);
+
+    const moduleUrl = URL.createObjectURL(new Blob([widgetSource], { type: "text/javascript" }));
+    const mod = await import(moduleUrl);
+    const cleanup = mod.default.render({ model, el: mount });
+
+    window.__ruvizWidgetKeyboardTest = {
+      model,
+      buildSnapshot,
+      cleanup: () => {
+        if (typeof cleanup === "function") {
+          cleanup();
+        }
+        mount.remove();
+        URL.revokeObjectURL(moduleUrl);
+      },
+    };
+  }, PYTHON_WIDGET_BUNDLE);
+
+  try {
+    const host = page.locator("#python-widget-keyboard-host");
+    const canvas = host.locator("canvas");
+    const viewport = host.locator("[data-ruviz-widget-viewport='true']");
+    const actionsButton = host.locator("[data-ruviz-widget-actions-button='true']");
+    const resizeHandle = host.locator("[data-ruviz-widget-resize-handle='true']");
+    const menu = host.locator("[data-ruviz-widget-menu='true']");
+    const resetItem = host.locator("[data-ruviz-widget-menu-item='reset']");
+
+    await expect(canvas).toHaveAccessibleName("Keyboard Accessible Plot");
+    await expect(actionsButton).toBeVisible();
+    await expect(menu).toBeHidden();
+
+    // Wait for initial paint.
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const el = document.querySelector("#python-widget-keyboard-host canvas");
+          if (!(el instanceof HTMLCanvasElement)) return false;
+          const blank = document.createElement("canvas");
+          blank.width = el.width;
+          blank.height = el.height;
+          return el.toDataURL("image/png") !== blank.toDataURL("image/png");
+        }),
+      )
+      .toBe(true);
+
+    const initialImage = await canvas.screenshot();
+
+    // Open menu via keyboard on the Actions button, navigate, and Escape restores focus.
+    await actionsButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(menu).toBeVisible();
+    await expect(actionsButton).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(actionsButton).toBeFocused();
+
+    // Zoom with wheel, verify canvas changes, then reset via keyboard Actions menu.
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.mouse.wheel(0, -480);
+
+    await expect.poll(async () => !(await canvas.screenshot()).equals(initialImage)).toBe(true);
+
+    // Data-only refresh preserves the customized zoomed view.
+    const zoomedBeforeRefresh = await canvas.screenshot();
+    await page.evaluate(() => {
+      const hook = window.__ruvizWidgetKeyboardTest;
+      hook.model.setSnapshot(
+        hook.buildSnapshot("Keyboard Accessible Plot", [0.2, 0.8, 0.35, 1.0, 0.5]),
+      );
+    });
+    await expect
+      .poll(async () => !(await canvas.screenshot()).equals(zoomedBeforeRefresh))
+      .toBe(true);
+    const zoomedAfterRefresh = await canvas.screenshot();
+
+    // Reset view through keyboard-only menu interaction.
+    await actionsButton.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(menu).toBeVisible();
+    await expect(resetItem).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(menu).toBeHidden();
+    await expect(actionsButton).toBeFocused();
+
+    await expect
+      .poll(async () => !(await canvas.screenshot()).equals(zoomedAfterRefresh))
+      .toBe(true);
+
+    // Keyboard resizing on the focusable resize handle (freeform, Shift-locked, and reset with 0).
+    const beforeResize = await viewport.boundingBox();
+    await resizeHandle.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect
+      .poll(async () => (await viewport.boundingBox())?.width ?? 0)
+      .toBeCloseTo(beforeResize.width + 24, 0);
+
+    const afterFreeform = await viewport.boundingBox();
+    const ratioBeforeLock = afterFreeform.width / afterFreeform.height;
+    await page.keyboard.press("Shift+ArrowRight");
+    await expect
+      .poll(async () => (await viewport.boundingBox())?.width ?? 0)
+      .toBeCloseTo(afterFreeform.width + 24, 0);
+    const afterLocked = await viewport.boundingBox();
+    expect(Math.abs(afterLocked.width / afterLocked.height - ratioBeforeLock)).toBeLessThan(0.03);
+
+    await page.keyboard.press("0");
+    await expect.poll(async () => (await viewport.boundingBox())?.width ?? 0).toBeCloseTo(480, 0);
+  } finally {
+    await page.evaluate(() => {
+      window.__ruvizWidgetKeyboardTest?.cleanup?.();
+      delete window.__ruvizWidgetKeyboardTest;
+    });
+  }
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("python widget bundle coalesces rapid updates and cancels pending work on unmount", async ({
+  page,
+}) => {
+  await waitForDemoReady(page);
+
+  const consoleErrors = [];
+  const pageErrors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      consoleErrors.push(message.text());
+    }
+  });
+  page.on("pageerror", (error) => {
+    pageErrors.push(String(error));
+  });
+
+  await page.evaluate(async (widgetSource) => {
+    const buildSnapshot = (offset) => ({
+      sizePx: [360, 220],
+      title: `burst ${offset}`,
+      series: [
+        {
+          kind: "line",
+          x: { kind: "static", values: [0, 1, 2, 3] },
+          y: { kind: "static", values: [offset, offset + 1, offset + 0.5, offset + 1.5] },
+        },
+      ],
+    });
+
+    const listeners = new Map();
+    const model = {
+      snapshot: buildSnapshot(0),
+      get(name) {
+        return name === "snapshot" ? this.snapshot : undefined;
+      },
+      on(name, callback) {
+        const callbacks = listeners.get(name) ?? [];
+        callbacks.push(callback);
+        listeners.set(name, callbacks);
+      },
+      off(name, callback) {
+        listeners.set(
+          name,
+          (listeners.get(name) ?? []).filter((entry) => entry !== callback),
+        );
+      },
+      setSnapshot(snapshot) {
+        this.snapshot = snapshot;
+        for (const callback of listeners.get("change:snapshot") ?? []) {
+          callback();
+        }
+      },
+    };
+
+    const mount = document.createElement("div");
+    document.body.appendChild(mount);
+    const moduleUrl = URL.createObjectURL(new Blob([widgetSource], { type: "text/javascript" }));
+
+    try {
+      const mod = await import(moduleUrl);
+      // Immediate mount + burst + unmount before RAFs fire must not error or leak DOM.
+      const cleanupImmediate = mod.default.render({ model, el: mount });
+      for (let i = 1; i <= 10; i += 1) {
+        model.setSnapshot(buildSnapshot(i));
+      }
+      cleanupImmediate();
+      cleanupImmediate();
+
+      for (let frame = 0; frame < 4; frame += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      if (mount.childElementCount !== 0) {
+        throw new Error(`expected unmounted host to be empty, found ${mount.childElementCount}`);
+      }
+    } finally {
+      mount.remove();
+      URL.revokeObjectURL(moduleUrl);
+    }
+  }, PYTHON_WIDGET_BUNDLE);
+
+  expect(consoleErrors).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("accessible playback announces transitions only and updates series checkboxes in place", async ({
+  page,
+}) => {
+  await waitForDemoReady(page);
+
+  // Ordinary visual status readouts must not be live regions.
+  await expect(page.locator("#temporal-status")).not.toHaveAttribute("role", "status");
+  await expect(page.locator("#observable-status")).not.toHaveAttribute("role", "status");
+  await expect(page.locator("#temporal-announcement")).toHaveAttribute("role", "status");
+  await expect(page.locator("#observable-announcement")).toHaveAttribute("role", "status");
+
+  // Record live-region mutations during keyboard-driven playback.
+  await page.evaluate(() => {
+    window.__ruvizLiveLog = { temporal: [], observable: [] };
+    for (const key of ["temporal", "observable"]) {
+      const node = document.getElementById(`${key}-announcement`);
+      const observer = new MutationObserver(() => {
+        window.__ruvizLiveLog[key].push(node.textContent);
+      });
+      observer.observe(node, { childList: true, characterData: true, subtree: true });
+    }
+  });
+
+  const temporalPlay = page.locator("#temporal-play");
+  await temporalPlay.focus();
+  await page.keyboard.press("Enter");
+  await expect(temporalPlay).toHaveAttribute("aria-pressed", "true");
+  await expect(temporalPlay).toBeFocused();
+  await expect(page.locator("#temporal-announcement")).toContainText("started");
+
+  const startTimeText = await page.locator("#temporal-time-value").textContent();
+  await expect
+    .poll(async () => (await page.locator("#temporal-time-value").textContent()) !== startTimeText)
+    .toBe(true);
+
+  // While playback advances across frames, live announcements must not spam.
+  const temporalDuringPlayback = await page.evaluate(() => [...window.__ruvizLiveLog.temporal]);
+  expect(temporalDuringPlayback.length).toBe(1);
+
+  await page.keyboard.press("Space");
+  await expect(temporalPlay).toHaveAttribute("aria-pressed", "false");
+  await expect(temporalPlay).toBeFocused();
+  await expect(page.locator("#temporal-announcement")).toContainText("paused");
+
+  const observablePlay = page.locator("#observable-play");
+  await observablePlay.focus();
+  await page.keyboard.press("Enter");
+  await expect(observablePlay).toHaveAttribute("aria-pressed", "true");
+  await expect(observablePlay).toBeFocused();
+
+  const startPhaseText = await page.locator("#observable-phase-value").textContent();
+  await expect
+    .poll(
+      async () => (await page.locator("#observable-phase-value").textContent()) !== startPhaseText,
+    )
+    .toBe(true);
+
+  const observableDuringPlayback = await page.evaluate(() => [...window.__ruvizLiveLog.observable]);
+  expect(observableDuringPlayback.length).toBe(1);
+
+  await page.keyboard.press("Enter");
+  await expect(observablePlay).toHaveAttribute("aria-pressed", "false");
+  await expect(observablePlay).toBeFocused();
+  await expect(page.locator("#observable-announcement")).toContainText("paused");
+
+  // Series checkboxes must update in place (preserving DOM node identity and focus).
+  const checkboxPreserved = await page.evaluate(() => {
+    const checkboxes = Array.from(document.querySelectorAll("#main-series input[type='checkbox']"));
+    if (checkboxes.length < 2) {
+      throw new Error("expected at least two series checkboxes");
+    }
+    const first = checkboxes[0];
+    first.focus();
+    document.getElementById("main-reset").click();
+    const afterReset = document.querySelectorAll("#main-series input[type='checkbox']")[0];
+    return {
+      sameNode: first === afterReset,
+    };
+  });
+  expect(checkboxPreserved.sameNode).toBe(true);
+});
+
+test("interactive benchmark normalizes the intended line and scatter domains", async ({ page }) => {
+  await openDemo(page, "/bench-interactive.html", "Ruviz Interactive Benchmark");
+  await page.waitForFunction(() => Boolean(window.__ruvizInteractiveBenchmark?.buildPlot));
+
+  const domains = await page.evaluate(async () => {
+    const bench = window.__ruvizInteractiveBenchmark;
+    const lineRun = {
+      plotKind: "line",
+      datasetKind: "line_signal",
+      canvas: { width: 640, height: 360 },
+      size: { points: 64 },
+    };
+    const scatterRun = {
+      plotKind: "scatter",
+      datasetKind: "scatter_signal",
+      canvas: { width: 640, height: 360 },
+      size: { points: 64 },
+    };
+
+    const lineDataset = await bench.buildDataset(lineRun);
+    const scatterDataset = await bench.buildDataset(scatterRun);
+    const linePlot = bench.buildPlot(lineRun, lineDataset);
+    const scatterPlot = bench.buildPlot(scatterRun, scatterDataset);
+    try {
+      const lineOptions = linePlot.toSnapshot().series[0].y.options;
+      const scatterOptions = scatterPlot.toSnapshot().series[0].y.options;
+      return {
+        line: [lineOptions.domainStart, lineOptions.domainEnd],
+        scatter: [scatterOptions.domainStart, scatterOptions.domainEnd],
+      };
+    } finally {
+      linePlot.dispose();
+      scatterPlot.dispose();
+    }
+  });
+
+  expect(domains.line).toEqual([0, 200]);
+  expect(domains.scatter).toEqual([0, 1]);
+});
+
+test("worker and fallback exports follow observable edits and preserve the view", async ({
+  page,
+  browserName,
+}) => {
+  await waitForDemoReady(page);
+  const modes = await page.evaluate(async () => {
+    const { createObservable, createPlot, createWorkerSession } = window.__ruvizDemo.sdk;
+    const modes = [];
+    const equal = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+    for (const fallback of [false, true]) {
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "width:400px;height:300px";
+      document.body.appendChild(canvas);
+      const WorkerClass = window.Worker;
+      let session;
+      const y = createObservable([0, 1, 0]);
+      const plot = createPlot()
+        .line({ x: [0, 1, 2], y })
+        .line({ x: [0, 1, 2], y: [0.5, 0.5, 0.5] });
+      try {
+        if (fallback) window.Worker = undefined;
+        session = await createWorkerSession(canvas, { fallbackToMainThread: true });
+        modes.push(session.mode);
+        await Promise.all([plot.renderPng(), plot.renderSvg()]);
+        await session.setPlot(plot);
+        await session.setSeriesVisible(1, false);
+        session.wheel(-350, 200, 150);
+        const before = await session.exportPng();
+        const svg = await session.exportSvg();
+        y.replace([1, 0, 1]);
+        session.render();
+        const changed = await session.exportPng();
+        if (equal(before, changed) || svg === (await session.exportSvg())) {
+          throw new Error("obsolete export after replace");
+        }
+        if (!equal(changed, await session.exportPng())) throw new Error("unstable repeated export");
+        y.setAt(1, 0.4);
+        await session.setPlot(plot);
+        const edited = await session.exportPng();
+        if (equal(changed, edited))
+          throw new Error("single-element edit did not reach the session");
+        if (await session.seriesVisible(1)) throw new Error("data refresh lost hidden series");
+        session.resetView();
+        if (equal(edited, await session.exportPng())) throw new Error("data refresh lost zoom");
+      } finally {
+        window.Worker = WorkerClass;
+        session?.dispose();
+        plot.dispose();
+        canvas.remove();
+      }
+    }
+    return modes;
+  });
+  if (browserName === "chromium") expect(modes[0]).toBe("worker");
+  expect(modes[1]).toBe("main-thread");
 });

@@ -31,12 +31,11 @@ export const example: PlotExampleDefinition = {
     const timer = window.setInterval(() => {
       time += 0.15;
       session.setTime(time);
-      session.render();
     }, 120);
 
     return () => {
       window.clearInterval(timer);
-      session.destroy();
+      session.dispose();
     };
   },
 };

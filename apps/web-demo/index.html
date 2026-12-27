@@ -148,6 +148,17 @@
         font-size: 0.85rem;
         color: #475569;
       }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
       button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
       details { margin: 12px 0; }
       summary { cursor: pointer; }
@@ -231,7 +242,7 @@ await plot.mount(canvas);</code></pre></details>
             Use the time slider or Play to follow a changing signal. Zoom stays fixed while time advances.
           </p>
           <div class="toolbar">
-            <button id="temporal-play">Play</button>
+            <button id="temporal-play" aria-pressed="false">Play</button>
             <button aria-label="Reset play a signal" id="temporal-reset" class="secondary">Reset View</button>
             <button id="temporal-zoom-in" class="secondary" aria-label="Zoom in: play a signal">Zoom in</button>
             <button id="temporal-zoom-out" class="secondary" aria-label="Zoom out: play a signal">Zoom out</button>
@@ -246,12 +257,14 @@ await plot.mount(canvas);</code></pre></details>
               max="12.566370614359172"
               step="0.01"
               value="0"
+              aria-valuetext="0.00 s"
             />
             <span id="temporal-time-value" class="phase-value">0.00 s</span>
           </div>
           <canvas role="img" aria-labelledby="temporal-title" aria-describedby="temporal-description" id="temporal-canvas" width="960" height="360"></canvas>
           <p id="temporal-description">A sine signal that changes with the time slider.</p>
-          <div id="temporal-status" class="status" role="status"></div>
+          <div id="temporal-status" class="status"></div>
+          <div id="temporal-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
         </section>
 
         <section class="panel panel-wide">
@@ -260,7 +273,7 @@ await plot.mount(canvas);</code></pre></details>
             Change the phase or press Play to update the wave and its sampled points without resetting the view.
           </p>
           <div class="toolbar">
-            <button id="observable-play">Play</button>
+            <button id="observable-play" aria-pressed="false">Play</button>
             <button aria-label="Reset update live data" id="observable-reset" class="secondary">Reset View</button>
             <button id="observable-zoom-in" class="secondary" aria-label="Zoom in: update live data">Zoom in</button>
             <button id="observable-zoom-out" class="secondary" aria-label="Zoom out: update live data">Zoom out</button>
@@ -275,12 +288,14 @@ await plot.mount(canvas);</code></pre></details>
               max="6.283185307179586"
               step="0.01"
               value="0"
+              aria-valuetext="0.00 rad"
             />
             <span id="observable-phase-value" class="phase-value">0.00 rad</span>
           </div>
           <canvas role="img" aria-labelledby="observable-title" aria-describedby="observable-description" id="observable-canvas" width="960" height="360"></canvas>
           <p id="observable-description">A wave and sampled points that change with the phase slider.</p>
-          <div id="observable-status" class="status" role="status"></div>
+          <div id="observable-status" class="status"></div>
+          <div id="observable-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
         </section>
       </div>
     </main>

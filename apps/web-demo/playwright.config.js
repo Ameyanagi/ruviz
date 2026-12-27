@@ -43,6 +43,9 @@ export default defineConfig({
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
+        // The macOS headless shell loses WebGPU devices on presentation.
+        // Run the bundled full browser headlessly for the same Metal path as Chrome.
+        channel: platform() === "darwin" ? "chromium" : undefined,
         launchOptions: {
           args: chromiumWebGpuArgs,
         },

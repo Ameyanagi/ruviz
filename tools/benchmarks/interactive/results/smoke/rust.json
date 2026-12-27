@@ -3,8 +3,8 @@
   "suite": "interactive",
   "runtime": "rust",
   "environment": {
-    "rustVersion": "rustc 1.94.1 (e408947bf 2026-03-25)",
-    "ruvizVersion": "0.4.10",
+    "rustVersion": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "ruvizVersion": "0.16.0",
     "buildProfile": "release"
   },
   "results": [
@@ -33,18 +33,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        1.6156670000000002,
-        63.505624999999995,
-        1.0085000000000002
+        0.007166,
+        34.443792,
+        0.0145
       ],
       "summary": {
-        "meanMs": 22.043263999999997,
-        "medianMs": 1.6156670000000002,
-        "p95Ms": 57.316629199999994,
-        "minMs": 1.0085000000000002,
-        "maxMs": 63.505624999999995,
-        "stdevMs": 35.90874124377257,
-        "throughputElementsPerSec": 61893942.25418975
+        "meanMs": 11.488486,
+        "medianMs": 0.0145,
+        "p95Ms": 31.000862799999997,
+        "minMs": 0.007166,
+        "maxMs": 34.443792,
+        "stdevMs": 19.879878485848852,
+        "throughputElementsPerSec": 6896551724.137931
       }
     },
     {
@@ -68,22 +68,22 @@
         "target": "image",
         "surfaceCapability": "unsupported",
         "baseDirty": true,
-        "overlayDirty": true,
+        "overlayDirty": false,
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        3.5440419999999997,
-        3.553584,
-        3.2975410000000003
+        8.2325,
+        7.8677090000000005,
+        8.552834
       ],
       "summary": {
-        "meanMs": 3.4650556666666668,
-        "medianMs": 3.5440419999999997,
-        "p95Ms": 3.5526297999999996,
-        "minMs": 3.2975410000000003,
-        "maxMs": 3.553584,
-        "stdevMs": 0.14515038788213158,
-        "throughputElementsPerSec": 28216369.896293554
+        "meanMs": 8.217681,
+        "medianMs": 8.2325,
+        "p95Ms": 8.520800600000001,
+        "minMs": 7.8677090000000005,
+        "maxMs": 8.552834,
+        "stdevMs": 0.34280281281955677,
+        "throughputElementsPerSec": 12146978.43911327
       }
     },
     {
@@ -111,18 +111,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        3.447708,
-        3.482167,
-        3.400334
+        8.584709,
+        8.228917000000001,
+        9.051708
       ],
       "summary": {
-        "meanMs": 3.443403,
-        "medianMs": 3.447708,
-        "p95Ms": 3.4787211,
-        "minMs": 3.400334,
-        "maxMs": 3.482167,
-        "stdevMs": 0.04108600419851025,
-        "throughputElementsPerSec": 29004776.50659511
+        "meanMs": 8.621777999999999,
+        "medianMs": 8.584709,
+        "p95Ms": 9.0050081,
+        "minMs": 8.228917000000001,
+        "maxMs": 9.051708,
+        "stdevMs": 0.41264614440340946,
+        "throughputElementsPerSec": 11648618.491319858
       }
     },
     {
@@ -150,18 +150,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        0.7658339999999999,
-        0.914667,
-        0.785916
+        0.006209,
+        0.232875,
+        0.008167
       ],
       "summary": {
-        "meanMs": 0.822139,
-        "medianMs": 0.785916,
-        "p95Ms": 0.9017919,
-        "minMs": 0.7658339999999999,
-        "maxMs": 0.914667,
-        "stdevMs": 0.08075824892232376,
-        "throughputElementsPerSec": 127240061.27881351
+        "meanMs": 0.082417,
+        "medianMs": 0.008167,
+        "p95Ms": 0.21040419999999999,
+        "minMs": 0.006209,
+        "maxMs": 0.232875,
+        "stdevMs": 0.1303041279622407,
+        "throughputElementsPerSec": 12244398187.82907
       }
     },
     {
@@ -185,22 +185,22 @@
         "target": "surface",
         "surfaceCapability": "fast_path",
         "baseDirty": true,
-        "overlayDirty": true,
+        "overlayDirty": false,
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        3.28725,
-        3.436417,
-        3.417875
+        17.172708,
+        32.719832999999994,
+        9.228333
       ],
       "summary": {
-        "meanMs": 3.380514,
-        "medianMs": 3.417875,
-        "p95Ms": 3.4345627999999997,
-        "minMs": 3.28725,
-        "maxMs": 3.436417,
-        "stdevMs": 0.08129933402556273,
-        "throughputElementsPerSec": 29257945.360787038
+        "meanMs": 19.706957999999997,
+        "medianMs": 17.172708,
+        "p95Ms": 31.165120499999993,
+        "minMs": 9.228333,
+        "maxMs": 32.719832999999994,
+        "stdevMs": 11.949035959414253,
+        "throughputElementsPerSec": 5823193.406654325
       }
     },
     {
@@ -228,18 +228,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        3.304375,
-        3.459875,
-        3.3779169999999996
+        8.139375000000001,
+        16.59225,
+        14.855917
       ],
       "summary": {
-        "meanMs": 3.380722333333333,
-        "medianMs": 3.3779169999999996,
-        "p95Ms": 3.4516792,
-        "minMs": 3.304375,
-        "maxMs": 3.459875,
-        "stdevMs": 0.07778794843247462,
-        "throughputElementsPerSec": 29604042.96493964
+        "meanMs": 13.195847333333333,
+        "medianMs": 14.855917,
+        "p95Ms": 16.4186167,
+        "minMs": 8.139375000000001,
+        "maxMs": 16.59225,
+        "stdevMs": 4.464263367572116,
+        "throughputElementsPerSec": 6731324.629775463
       }
     },
     {
@@ -267,18 +267,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        1.2915839999999998,
-        1.204,
-        1.064334
+        0.44879199999999997,
+        0.409666,
+        0.362917
       ],
       "summary": {
-        "meanMs": 1.1866393333333332,
-        "medianMs": 1.204,
-        "p95Ms": 1.2828255999999998,
-        "minMs": 1.064334,
-        "maxMs": 1.2915839999999998,
-        "stdevMs": 0.11461537935780403,
-        "throughputElementsPerSec": 83056478.40531561
+        "meanMs": 0.40712499999999996,
+        "medianMs": 0.409666,
+        "p95Ms": 0.4448793999999999,
+        "minMs": 0.362917,
+        "maxMs": 0.44879199999999997,
+        "stdevMs": 0.042993853246714224,
+        "throughputElementsPerSec": 244101292.2722413
       }
     },
     {
@@ -302,22 +302,22 @@
         "target": "image",
         "surfaceCapability": "unsupported",
         "baseDirty": true,
-        "overlayDirty": true,
+        "overlayDirty": false,
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        14.681750000000001,
-        14.406916,
-        14.81475
+        24.529208,
+        28.778333999999997,
+        23.939459
       ],
       "summary": {
-        "meanMs": 14.634472000000002,
-        "medianMs": 14.681750000000001,
-        "p95Ms": 14.801449999999999,
-        "minMs": 14.406916,
-        "maxMs": 14.81475,
-        "stdevMs": 0.20798689827005906,
-        "throughputElementsPerSec": 6811177.141689512
+        "meanMs": 25.74900033333333,
+        "medianMs": 24.529208,
+        "p95Ms": 28.353421399999995,
+        "minMs": 23.939459,
+        "maxMs": 28.778333999999997,
+        "stdevMs": 2.639999586884499,
+        "throughputElementsPerSec": 4076772.4746759045
       }
     },
     {
@@ -345,18 +345,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        16.057917,
-        15.349375,
-        15.241833
+        28.515375,
+        22.965792,
+        21.302208999999998
       ],
       "summary": {
-        "meanMs": 15.549708333333333,
-        "medianMs": 15.349375,
-        "p95Ms": 15.9870628,
-        "minMs": 15.241833,
-        "maxMs": 16.057917,
-        "stdevMs": 0.44339413290810836,
-        "throughputElementsPerSec": 6514923.246060507
+        "meanMs": 24.261125333333336,
+        "medianMs": 22.965792,
+        "p95Ms": 27.9604167,
+        "minMs": 21.302208999999998,
+        "maxMs": 28.515375,
+        "stdevMs": 3.7770169802666143,
+        "throughputElementsPerSec": 4354302.259639032
       }
     },
     {
@@ -384,18 +384,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        0.7305,
-        0.7354160000000001,
-        0.7087089999999999
+        0.145,
+        0.127459,
+        0.109625
       ],
       "summary": {
-        "meanMs": 0.7248749999999999,
-        "medianMs": 0.7305,
-        "p95Ms": 0.7349244,
-        "minMs": 0.7087089999999999,
-        "maxMs": 0.7354160000000001,
-        "stdevMs": 0.014214303746578732,
-        "throughputElementsPerSec": 136892539.35660505
+        "meanMs": 0.12736133333333333,
+        "medianMs": 0.127459,
+        "p95Ms": 0.14324589999999998,
+        "minMs": 0.109625,
+        "maxMs": 0.145,
+        "stdevMs": 0.017687702234415105,
+        "throughputElementsPerSec": 784566017.3075265
       }
     },
     {
@@ -419,22 +419,22 @@
         "target": "surface",
         "surfaceCapability": "fast_path",
         "baseDirty": true,
-        "overlayDirty": true,
+        "overlayDirty": false,
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        15.229334000000001,
-        14.874792,
-        15.156375
+        22.11525,
+        146.958167,
+        61.345
       ],
       "summary": {
-        "meanMs": 15.086833666666669,
-        "medianMs": 15.156375,
-        "p95Ms": 15.222038100000002,
-        "minMs": 14.874792,
-        "maxMs": 15.229334000000001,
-        "stdevMs": 0.1872218075501188,
-        "throughputElementsPerSec": 6597883.728793989
+        "meanMs": 76.806139,
+        "medianMs": 61.345,
+        "p95Ms": 138.39685029999998,
+        "minMs": 22.11525,
+        "maxMs": 146.958167,
+        "stdevMs": 63.8413940609869,
+        "throughputElementsPerSec": 1630124.7045398974
       }
     },
     {
@@ -462,18 +462,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        14.745792,
-        14.755959,
-        14.706959000000001
+        22.533333,
+        25.358708,
+        20.919666
       ],
       "summary": {
-        "meanMs": 14.736236666666665,
-        "medianMs": 14.745792,
-        "p95Ms": 14.7549423,
-        "minMs": 14.706959000000001,
-        "maxMs": 14.755959,
-        "stdevMs": 0.025859781444036018,
-        "throughputElementsPerSec": 6781595.725750098
+        "meanMs": 22.937235666666666,
+        "medianMs": 22.533333,
+        "p95Ms": 25.0761705,
+        "minMs": 20.919666,
+        "maxMs": 25.358708,
+        "stdevMs": 2.2469148832446537,
+        "throughputElementsPerSec": 4437869.88813417
       }
     },
     {
@@ -501,18 +501,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        0.8130000000000001,
-        0.815666,
-        0.864
+        0.306875,
+        0.219583,
+        0.309208
       ],
       "summary": {
-        "meanMs": 0.8308886666666666,
-        "medianMs": 0.815666,
-        "p95Ms": 0.8591666,
-        "minMs": 0.8130000000000001,
-        "maxMs": 0.864,
-        "stdevMs": 0.028706222066536936,
-        "throughputElementsPerSec": 321386449.8458928
+        "meanMs": 0.2785553333333333,
+        "medianMs": 0.306875,
+        "p95Ms": 0.3089747,
+        "minMs": 0.219583,
+        "maxMs": 0.309208,
+        "stdevMs": 0.0510848587776587,
+        "throughputElementsPerSec": 854237067.2097759
       }
     },
     {
@@ -536,22 +536,22 @@
         "target": "image",
         "surfaceCapability": "unsupported",
         "baseDirty": true,
-        "overlayDirty": true,
+        "overlayDirty": false,
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        4.379333,
-        4.368167,
-        4.382834000000001
+        9.685459,
+        12.243416,
+        10.511792000000002
       ],
       "summary": {
-        "meanMs": 4.376778,
-        "medianMs": 4.379333,
-        "p95Ms": 4.3824839,
-        "minMs": 4.368167,
-        "maxMs": 4.382834000000001,
-        "stdevMs": 0.007660041840617271,
-        "throughputElementsPerSec": 59859343.87725254
+        "meanMs": 10.813555666666666,
+        "medianMs": 10.511792000000002,
+        "p95Ms": 12.070253600000001,
+        "minMs": 9.685459,
+        "maxMs": 12.243416,
+        "stdevMs": 1.3054049127961536,
+        "throughputElementsPerSec": 24938088.57709513
       }
     },
     {
@@ -579,18 +579,18 @@
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        0.388625,
-        0.372125,
-        0.376917
+        0.147958,
+        0.12670800000000002,
+        0.127916
       ],
       "summary": {
-        "meanMs": 0.37922233333333333,
-        "medianMs": 0.376917,
-        "p95Ms": 0.3874542,
-        "minMs": 0.372125,
-        "maxMs": 0.388625,
-        "stdevMs": 0.008488134149112715,
-        "throughputElementsPerSec": 695495294.7200577
+        "meanMs": 0.134194,
+        "medianMs": 0.127916,
+        "p95Ms": 0.1459538,
+        "minMs": 0.12670800000000002,
+        "maxMs": 0.147958,
+        "stdevMs": 0.011935266565938105,
+        "throughputElementsPerSec": 2049344882.5791926
       }
     },
     {
@@ -614,22 +614,22 @@
         "target": "surface",
         "surfaceCapability": "fast_path",
         "baseDirty": true,
-        "overlayDirty": true,
+        "overlayDirty": false,
         "usedIncrementalData": false
       },
       "iterationsMs": [
-        4.382792,
-        4.386417,
-        4.403167000000001
+        8.386708,
+        14.112791,
+        9.543042
       ],
       "summary": {
-        "meanMs": 4.390792,
-        "medianMs": 4.386417,
-        "p95Ms": 4.401492000000001,
-        "minMs": 4.382792,
-        "maxMs": 4.403167000000001,
-        "stdevMs": 0.01086925135416455,
-        "throughputElementsPerSec": 59762671.90283094
+        "meanMs": 10.680847,
+        "medianMs": 9.543042,
+        "p95Ms": 13.6558161,
+        "minMs": 8.386708,
+        "maxMs": 14.112791,
+        "stdevMs": 3.0278634041582846,
+        "throughputElementsPerSec": 27469647.51910345
       }
     }
   ]

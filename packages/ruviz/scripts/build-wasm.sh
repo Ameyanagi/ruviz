@@ -7,7 +7,7 @@ REPO_ROOT="$(cd "${PACKAGE_DIR}/../.." && pwd)"
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
 # Optional size/speed knob for the wasm module. Unset means the workspace
 # release profile applies unchanged (opt-level 3). Setting `s` or `z` trades
-# rasterization speed for module size; see docs/wasm-size.md for measurements.
+# rasterization speed for module size.
 #
 # It has to be threaded through RUSTFLAGS here rather than through
 # .cargo/config.toml, because a RUSTFLAGS *environment variable* — which this
@@ -35,8 +35,8 @@ WASM_PACK_ARGS=(
   ruviz_web_raw
 )
 
-# The notebook widget bundle is checked into the repo, so it needs a
-# platform-independent wasm artifact. `wasm-opt` output can vary by host.
+# Allow comparisons without wasm-opt. The notebook uses build-raw.sh
+# separately so its checked-in bundle never depends on the host optimizer.
 if [[ "${RUVIZ_WASM_PACK_NO_OPT:-0}" == "1" ]]; then
   WASM_PACK_ARGS+=(--no-opt)
 fi

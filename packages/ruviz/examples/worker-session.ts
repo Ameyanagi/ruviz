@@ -19,7 +19,7 @@ export const example: PlotExampleDefinition = {
       .mountWorker(canvas);
 
     return () => {
-      session.destroy();
+      session.dispose();
     };
   },
 };
