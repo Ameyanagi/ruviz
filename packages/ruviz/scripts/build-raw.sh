@@ -7,13 +7,14 @@ REPO_ROOT="$(cd "${PACKAGE_DIR}/../.." && pwd)"
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 RAW_OUT_DIR="${PACKAGE_DIR}/generated/raw"
-FEATURES=(--features 3d-gpu)
+CARGO_ARGS=(--release)
 if [[ "${RUVIZ_WIDGET_ONLY:-0}" == "1" ]]; then
   # Notebook snapshots are 2D. Keep the intermediate wasm separate too.
   # wasm-pack reads it after Cargo releases its build lock.
   RAW_OUT_DIR="${PACKAGE_DIR}/generated/widget-raw"
   CARGO_TARGET_DIR="${CARGO_TARGET_DIR}/ruviz-widget"
-  FEATURES=()
+else
+  CARGO_ARGS+=(--features 3d-gpu)
 fi
 INPUT_WASM="${CARGO_TARGET_DIR}/wasm32-unknown-unknown/release/ruviz_web.wasm"
 # See build-wasm.sh: RUVIZ_WASM_OPT_LEVEL is the optional size/speed knob, and
@@ -39,8 +40,7 @@ cargo build \
   --target-dir "${CARGO_TARGET_DIR}" \
   --manifest-path "${REPO_ROOT}/bindings/wasm/Cargo.toml" \
   --target wasm32-unknown-unknown \
-  "${FEATURES[@]}" \
-  --release
+  "${CARGO_ARGS[@]}"
 
 wasm-bindgen \
   "${INPUT_WASM}" \
