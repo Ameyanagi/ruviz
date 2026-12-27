@@ -2361,7 +2361,7 @@ export class WorkerSession {
   #rejectReady: ((reason: unknown) => void) | null;
   #hasPlot: boolean;
   #refreshPending = false;
-  #sessionEpoch: number;
+  #pendingAttachment: Promise<unknown> | null = null;
   #attachedPlot: PlotBuilder | null;
   #attachedRevision: number | null;
   #attachedDataRevision = 0;
@@ -2377,7 +2377,6 @@ export class WorkerSession {
     this.#pendingRequests = new Map();
     this.#nextRequestId = 1;
     this.#hasPlot = false;
-    this.#sessionEpoch = 0;
     this.#attachedPlot = null;
     this.#attachedRevision = null;
     this.#resolveReady = null;
@@ -2432,26 +2431,30 @@ export class WorkerSession {
     const dataRevision = plot._dataRevision();
     this.#refreshPending = false;
     const keepView = this.#attachedPlot === plot && this.#attachedRevision === revision;
-    if (keepView && this.#attachedDataRevision === dataRevision) return;
+    if (keepView && this.#attachedDataRevision === dataRevision) {
+      await this.#pendingAttachment;
+      return;
+    }
 
-    const sessionEpoch = this.#sessionEpoch;
-
+    // Refreshes must target the last plot sent to the worker, even before
+    // its acknowledgement arrives. A subsequent request supersedes this one.
+    const pending = this.#request("setPlot", { snapshot: plot.toSnapshot(), keepView });
+    this.#pendingAttachment = pending;
+    this.#attachedPlot = plot;
+    this.#attachedRevision = revision;
+    this.#attachedDataRevision = dataRevision;
     try {
-      await this.#request("setPlot", { snapshot: plot.toSnapshot(), keepView });
-      if (sessionEpoch !== this.#sessionEpoch || !this.#worker) {
-        return;
-      }
-      this.#hasPlot = true;
-      this.#attachedPlot = plot;
-      this.#attachedRevision = revision;
-      this.#attachedDataRevision = dataRevision;
+      await pending;
+      if (this.#pendingAttachment === pending) this.#hasPlot = true;
     } catch (error) {
-      if (sessionEpoch === this.#sessionEpoch) {
+      if (this.#pendingAttachment === pending) {
         this.#hasPlot = false;
         this.#attachedPlot = null;
         this.#attachedRevision = null;
       }
       throw error;
+    } finally {
+      if (this.#pendingAttachment === pending) this.#pendingAttachment = null;
     }
   }
 
@@ -2742,7 +2745,7 @@ export class WorkerSession {
       return;
     }
 
-    this.#sessionEpoch += 1;
+    this.#pendingAttachment = null;
     this.#hasPlot = false;
     this.#attachedPlot = null;
     this.#attachedRevision = null;
@@ -2771,7 +2774,7 @@ export class WorkerSession {
       return;
     }
 
-    this.#sessionEpoch += 1;
+    this.#pendingAttachment = null;
     this.#hasPlot = false;
     this.#attachedPlot = null;
     this.#attachedRevision = null;
@@ -2854,6 +2857,7 @@ export class WorkerSession {
   }
 
   #failAll(reason: unknown): void {
+    this.#pendingAttachment = null;
     this.#hasPlot = false;
     this.#attachedPlot = null;
     this.#attachedRevision = null;

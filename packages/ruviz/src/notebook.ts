@@ -665,6 +665,7 @@ export class NotebookCanvasSession {
       return;
     }
 
+    if (this.#pendingWheel) this.#flushPendingInput();
     this.#pendingMove = { x, y };
     this.#scheduler.request();
   }
@@ -698,15 +699,17 @@ export class NotebookCanvasSession {
       return;
     }
 
-    if (this.#pendingWheel) {
-      this.#pendingWheel = {
-        deltaY: this.#pendingWheel.deltaY + deltaY,
-        x,
-        y,
-      };
-    } else {
-      this.#pendingWheel = { deltaY, x, y };
+    // Preserve each zoom anchor and the raw session's ten-step limit.
+    if (
+      this.#pendingWheel &&
+      (this.#pendingWheel.x !== x ||
+        this.#pendingWheel.y !== y ||
+        Math.abs(this.#pendingWheel.deltaY + deltaY) > 1200)
+    ) {
+      this.#flushPendingInput();
     }
+    this.#pendingWheel ??= { deltaY: 0, x, y };
+    this.#pendingWheel.deltaY += deltaY;
     this.#scheduler.request();
   }
 

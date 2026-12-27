@@ -2686,6 +2686,27 @@ test("worker and fallback exports follow observable edits and preserve the view"
         if (await session.seriesVisible(1)) throw new Error("data refresh lost hidden series");
         session.resetView();
         if (equal(edited, await session.exportPng())) throw new Error("data refresh lost zoom");
+
+        session.pointerDown(120, 100, 0);
+        session.pointerMove(140, 110);
+        y.setAt(1, 0.3);
+        session.render();
+        const midPan = await session.exportSvg();
+        session.pointerMove(180, 130);
+        session.pointerUp(180, 130, 0);
+        if (midPan === (await session.exportSvg())) throw new Error("data refresh ended pan");
+
+        session.resetView();
+        session.pointerDown(120, 100, 2);
+        session.pointerMove(300, 220);
+        y.setAt(1, 0.2);
+        session.render();
+        const brushed = await session.exportPng();
+        const beforeZoom = await session.exportSvg();
+        session.pointerUp(300, 220, 2);
+        if (beforeZoom === (await session.exportSvg())) throw new Error("data refresh ended zoom");
+        session.resetView();
+        if (equal(brushed, await session.exportPng())) throw new Error("data refresh lost brush");
       } finally {
         window.Worker = WorkerClass;
         session?.dispose();

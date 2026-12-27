@@ -89,8 +89,8 @@ class RawSession extends Handle {
   export_svg() {
     return this.plot.y.values.join(",");
   }
-  wheel(delta) {
-    this.calls.push(["wheel", delta]);
+  wheel(delta, x, y) {
+    this.calls.push(["wheel", delta, x, y]);
   }
   pointer_down() {
     this.calls.push("down");
@@ -111,6 +111,7 @@ class RawSession extends Handle {
 
 mock.module("../generated/raw/ruviz_web_raw.js", () => ({
   default: async () => {},
+  initSync() {},
   register_default_browser_fonts_js() {},
   WebBackendPreference: { Auto: 0 },
   WebCanvasSession: RawSession,
@@ -119,6 +120,9 @@ mock.module("../generated/raw/ruviz_web_raw.js", () => ({
   ObservableVecF64: Observable,
 }));
 const { createPlot, createObservable, createCanvasSession } = await import("../src/index.ts");
+const { configureNotebookRawModuleSource, NotebookCanvasSession } =
+  await import("../src/notebook.ts");
+configureNotebookRawModuleSource(new Uint8Array());
 
 // Exercise the actual worker command handler with a structured-clone boundary.
 globalThis.self = {
@@ -333,7 +337,7 @@ for (const mode of ["worker", "main-thread"]) {
       "resize",
       "attach",
       ["move", 49],
-      ["wheel", 25],
+      ["wheel", 25, 0, 5],
       "down",
       ["move", 52],
       "up",
@@ -352,6 +356,55 @@ for (const mode of ["worker", "main-thread"]) {
     plot.dispose();
   });
 }
+
+test("worker renders target the latest requested plot before its acknowledgement", async () => {
+  const oldData = createObservable([1]);
+  const newData = createObservable([2]);
+  const first = createPlot().line({ x: [0], y: oldData });
+  const second = createPlot().line({ x: [0], y: newData });
+  const session = await first.mountWorker(new Canvas());
+  const replacement = session.setPlot(second);
+  oldData.setAt(0, 3);
+  session.render();
+  expect(await session.exportSvg()).toBe("2");
+  await replacement;
+  expect(await session.exportSvg()).toBe("2");
+
+  const back = session.setPlot(first);
+  const latest = session.setPlot(second);
+  newData.setAt(0, 4);
+  session.render();
+  expect(await session.exportSvg()).toBe("4");
+  await Promise.all([back, latest]);
+  expect(await session.exportSvg()).toBe("4");
+  session.dispose();
+  first.dispose();
+  second.dispose();
+});
+
+test("notebook wheel batches preserve anchors, zoom limits and input order", async () => {
+  const session = new NotebookCanvasSession(new Canvas());
+  await session.setPlot({ series: [] });
+  session.wheel(700, 10, 20);
+  session.wheel(500, 10, 20);
+  session.wheel(120, 10, 20);
+  session.wheel(-120, 30, 20);
+  session.wheel(60, 30, 40);
+  session.pointerMove(50, 40);
+  session.pointerUp(50, 40, 0);
+  expect(sessions[0].calls).toEqual([
+    "resize",
+    "attach",
+    ["wheel", 1200, 10, 20],
+    ["wheel", 120, 10, 20],
+    ["wheel", -120, 30, 20],
+    ["wheel", 60, 30, 40],
+    ["move", 50],
+    "up",
+  ]);
+  expect(frames.size).toBe(0);
+  session.dispose();
+});
 
 test("failed startup and first paint release workers, listeners, observers and sessions", async () => {
   for (const reason of ["transfer", "post", "resize", "attach"]) {

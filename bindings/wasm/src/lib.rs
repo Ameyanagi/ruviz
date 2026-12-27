@@ -1748,8 +1748,14 @@ mod wasm {
 
     #[derive(Clone, Copy, Debug)]
     enum DragMode {
-        Pan { last: ViewportPoint, moved: bool },
-        ZoomRect { anchor: ViewportPoint, moved: bool },
+        Pan {
+            last: ViewportPoint,
+            moved: bool,
+        },
+        ZoomRect {
+            anchor: ViewportPoint,
+            current: Option<ViewportPoint>,
+        },
     }
 
     struct BrowserSession {
@@ -1822,10 +1828,21 @@ mod wasm {
                         session.set_series_visible(index, false);
                     }
                 }
+                // Pan deltas live in BrowserSession. The brush overlay belongs
+                // to the interactive session and must follow the replacement.
+                if let Some(DragMode::ZoomRect { anchor, current }) = self.drag {
+                    session.apply_input(PlotInputEvent::BrushStart {
+                        position_px: anchor,
+                    });
+                    if let Some(position_px) = current {
+                        session.apply_input(PlotInputEvent::BrushMove { position_px });
+                    }
+                }
+            } else {
+                self.drag = None;
             }
             self.plot = Some(plot);
             self.session = Some(session);
-            self.drag = None;
             self.mark_frame_dirty();
         }
 
@@ -2004,7 +2021,7 @@ mod wasm {
                         .apply_input(PlotInputEvent::BrushStart { position_px: point });
                     self.drag = Some(DragMode::ZoomRect {
                         anchor: point,
-                        moved: false,
+                        current: None,
                     });
                     self.mark_frame_dirty();
                 }
@@ -2035,7 +2052,7 @@ mod wasm {
                     session.apply_input(PlotInputEvent::BrushMove { position_px: point });
                     self.drag = Some(DragMode::ZoomRect {
                         anchor,
-                        moved: true,
+                        current: Some(point),
                     });
                     frame_changed = true;
                 }
@@ -2065,9 +2082,9 @@ mod wasm {
                         frame_changed = true;
                     }
                 }
-                (Some(DragMode::ZoomRect { anchor, moved }), 2) => {
+                (Some(DragMode::ZoomRect { anchor, current }), 2) => {
                     session.apply_input(PlotInputEvent::BrushEnd { position_px: point });
-                    if moved {
+                    if current.is_some() {
                         session.apply_input(PlotInputEvent::ZoomRect {
                             region_px: ViewportRect::from_points(anchor, point),
                         });
