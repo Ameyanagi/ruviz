@@ -12,6 +12,9 @@ const chromiumWebGpuArgs =
     ? [
         "--no-sandbox",
         "--use-angle=vulkan",
+        // Chromium loses the WebGPU device when presenting worker frames
+        // with Mesa on headless Linux. Use its bundled SwiftShader driver.
+        "--use-vulkan=swiftshader",
         "--enable-features=Vulkan",
         "--disable-vulkan-surface",
         "--enable-unsafe-webgpu",
