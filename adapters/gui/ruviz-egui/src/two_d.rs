@@ -14,10 +14,10 @@ use ruviz::core::{
 };
 
 use crate::shared::{
-    AdapterError, AdapterErrorKind, PlotSize, RenderWorker, ViewMode, catch_render_panic,
-    claim_scroll_y, compose_over, copy_image_to_clipboard, fitted_rect, layer_image_data,
-    map_delta, map_point, map_point_clamped, next_widget_id, paint_texture, press_starts_in,
-    release_is_cancelled, spawn_png_save, upload_texture, visible_content_rect,
+    AdapterError, AdapterErrorKind, LAYER_TEXTURE_OPTIONS, PlotSize, RenderWorker, ViewMode,
+    catch_render_panic, claim_scroll_y, compose_over, copy_image_to_clipboard, fitted_rect,
+    layer_image_data, map_delta, map_point, map_point_clamped, next_widget_id, paint_texture,
+    press_starts_in, release_is_cancelled, spawn_png_save, upload_texture, visible_content_rect,
 };
 
 /// Start an egui adapter builder from any ruviz plot, prepared plot, builder,
@@ -152,6 +152,15 @@ struct RenderRequest2D {
     repaint: egui::Context,
 }
 
+enum OverlayPixels {
+    Full(egui::ImageData),
+    Patch {
+        previous: Arc<Image>,
+        origin: [usize; 2],
+        pixels: egui::ImageData,
+    },
+}
+
 struct Rendered2D {
     stats: FrameStats,
     base: RenderedLayer,
@@ -160,7 +169,7 @@ struct Rendered2D {
     stamp: InteractiveRenderStamp,
     base_generation: u64,
     base_pixels: Option<egui::ImageData>,
-    overlay_pixels: Option<egui::ImageData>,
+    overlay_pixels: Option<OverlayPixels>,
 }
 
 fn prepare_rendered_layers(layers: StampedInteractiveLayers) -> Rendered2D {
@@ -172,7 +181,30 @@ fn prepare_rendered_layers(layers: StampedInteractiveLayers) -> Rendered2D {
         .overlay
         .as_ref()
         .filter(|_| layers.layer_state.overlay_dirty)
-        .map(layer_image_data);
+        .map(|overlay| {
+            let Some((previous, [x, y, width, height])) = layers.overlay_update() else {
+                return OverlayPixels::Full(layer_image_data(overlay));
+            };
+            // Core overlays are always straight RGBA. Convert only the rows
+            // needed by the partial update, in the render worker.
+            let mut pixels = Vec::with_capacity(width * height);
+            for row in y..y + height {
+                let start = (row * overlay.width() as usize + x) * 4;
+                let bytes = &overlay.pixels()[start..start + width * 4];
+                pixels.extend(
+                    bytes
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|&[r, g, b, a]| egui::Color32::from_rgba_unmultiplied(r, g, b, a)),
+                );
+            }
+            OverlayPixels::Patch {
+                previous,
+                origin: [x, y],
+                pixels: egui::ColorImage::new([width, height], pixels).into(),
+            }
+        });
     Rendered2D {
         stamp: layers.render_stamp(),
         stats: layers.stats,
@@ -188,14 +220,13 @@ fn prepare_rendered_layers(layers: StampedInteractiveLayers) -> Rendered2D {
 enum RenderResult2D {
     Frame(Rendered2D),
     Superseded,
-    Error(AdapterError),
+    Error(AdapterError, InteractiveChangeRevision),
 }
 
 struct RenderCompletion2D {
     id: ScheduledRequestId,
     session_epoch: u64,
     target: ImageTarget,
-    revision: InteractiveChangeRevision,
     result: RenderResult2D,
 }
 
@@ -696,8 +727,7 @@ impl RuvizPlot {
                 id,
                 session_epoch: self.session_epoch,
                 target,
-                revision,
-                result: RenderResult2D::Error(error),
+                result: RenderResult2D::Error(error, revision),
             });
             repaint.request_repaint();
         }
@@ -738,21 +768,23 @@ impl RuvizPlot {
                             Ok(Err(error)) if error.is_render_superseded() => {
                                 RenderResult2D::Superseded
                             }
-                            Ok(Err(error)) => RenderResult2D::Error(AdapterError::new(
-                                AdapterErrorKind::Render,
-                                error,
-                            )),
-                            Err(message) => RenderResult2D::Error(AdapterError::new(
-                                AdapterErrorKind::Render,
-                                format!("ruviz-egui 2D render panicked: {message}"),
-                            )),
+                            Ok(Err(error)) => RenderResult2D::Error(
+                                AdapterError::new(AdapterErrorKind::Render, error),
+                                revision,
+                            ),
+                            Err(message) => RenderResult2D::Error(
+                                AdapterError::new(
+                                    AdapterErrorKind::Render,
+                                    format!("ruviz-egui 2D render panicked: {message}"),
+                                ),
+                                revision,
+                            ),
                         };
                         if completions
                             .send(RenderCompletion2D {
                                 id,
                                 session_epoch,
                                 target,
-                                revision,
                                 result,
                             })
                             .is_err()
@@ -851,15 +883,13 @@ impl RuvizPlot {
                     }
                 }
                 RenderResult2D::Frame(_) | RenderResult2D::Superseded => {}
-                RenderResult2D::Error(error)
-                    if self
-                        .session
-                        .has_only_reactive_changes_since(completed.revision) =>
+                RenderResult2D::Error(error, revision)
+                    if self.session.has_only_reactive_changes_since(revision) =>
                 {
                     self.last_error = Some(error.clone());
                     events.push(PlotEvent::Error(error));
                 }
-                RenderResult2D::Error(_) => {}
+                RenderResult2D::Error(..) => {}
             }
         }
         if let Some(next) = state.next {
@@ -877,7 +907,7 @@ impl RuvizPlot {
     /// Install a rendered frame as two stacked textures.
     ///
     /// The base layer is `Arc`-identical across an overlay-only redraw, so a
-    /// hover or tooltip only re-uploads the small overlay.
+    /// hover or tooltip can update only the affected overlay region.
     #[cfg(test)]
     fn install_layers(
         &mut self,
@@ -896,7 +926,7 @@ impl RuvizPlot {
         overlay: Option<RenderedLayer>,
         layer_state: LayerRenderState,
         base_pixels: Option<egui::ImageData>,
-        overlay_pixels: Option<egui::ImageData>,
+        overlay_pixels: Option<OverlayPixels>,
     ) {
         self.image_size = Some((base.width(), base.height()));
 
@@ -926,12 +956,33 @@ impl RuvizPlot {
                     layer_state.overlay_dirty,
                     self.overlay_texture.is_some(),
                 ) {
-                    upload_texture(
-                        context,
-                        &mut self.overlay_texture,
-                        || format!("ruviz-egui-2d-overlay-{:?}", self.id),
-                        overlay_pixels.unwrap_or_else(|| layer_image_data(&overlay)),
-                    );
+                    match (overlay_pixels, &mut self.overlay_texture) {
+                        (
+                            Some(OverlayPixels::Patch {
+                                previous,
+                                origin,
+                                pixels,
+                            }),
+                            Some(texture),
+                        ) if self
+                            .installed_overlay
+                            .as_ref()
+                            .is_some_and(|installed| Arc::ptr_eq(installed.image(), &previous)) =>
+                        {
+                            texture.set_partial(origin, pixels, LAYER_TEXTURE_OPTIONS);
+                        }
+                        // A skipped completion may leave a different overlay
+                        // installed. Rebuild the whole texture in that case.
+                        (prepared, texture) => upload_texture(
+                            context,
+                            texture,
+                            || format!("ruviz-egui-2d-overlay-{:?}", self.id),
+                            match prepared {
+                                Some(OverlayPixels::Full(pixels)) => pixels,
+                                _ => layer_image_data(&overlay),
+                            },
+                        ),
+                    }
                 }
                 self.installed_overlay = Some(overlay);
             }
@@ -1481,7 +1532,6 @@ mod tests {
             id,
             session_epoch: request.session_epoch,
             target: request.target,
-            revision: request.session.change_revision(),
             result: RenderResult2D::Frame(prepare_rendered_layers(layers)),
         }
     }
@@ -1837,7 +1887,6 @@ mod tests {
             id: work.id,
             session_epoch: work.request.session_epoch,
             target: work.request.target,
-            revision: work.request.session.change_revision(),
             result: RenderResult2D::Frame(prepare_rendered_layers(layers)),
         };
         widget.handle_completion(&context, &mut Vec::new(), latest);
@@ -1863,10 +1912,10 @@ mod tests {
             time_seconds: 0.0,
         };
         let mut completed = scheduled_completion(&mut widget, target, context.clone());
-        completed.result = RenderResult2D::Error(AdapterError::new(
-            AdapterErrorKind::Render,
-            "finished while clipped",
-        ));
+        completed.result = RenderResult2D::Error(
+            AdapterError::new(AdapterErrorKind::Render, "finished while clipped"),
+            widget.session.change_revision(),
+        );
         widget.completion_tx.send(completed).unwrap();
         let result = run_widget_input(&mut widget, &context, vec![], true, false);
         assert_eq!(
@@ -2554,10 +2603,10 @@ mod tests {
             time_seconds: 0.0,
         };
         let mut completed = scheduled_completion(&mut widget, target, context.clone());
-        completed.result = RenderResult2D::Error(AdapterError::new(
-            AdapterErrorKind::Render,
-            "worker failed on live data",
-        ));
+        completed.result = RenderResult2D::Error(
+            AdapterError::new(AdapterErrorKind::Render, "worker failed on live data"),
+            widget.session.change_revision(),
+        );
         values.set(vec![0.0, 2.0, 9.0]);
         assert!(
             widget
@@ -2592,10 +2641,10 @@ mod tests {
                 time_seconds: 0.0,
             };
             let mut completed = scheduled_completion(&mut widget, target, context.clone());
-            completed.result = RenderResult2D::Error(AdapterError::new(
-                AdapterErrorKind::Render,
-                "obsolete worker error",
-            ));
+            completed.result = RenderResult2D::Error(
+                AdapterError::new(AdapterErrorKind::Render, "obsolete worker error"),
+                widget.session.change_revision(),
+            );
             match invalidation {
                 0 => {
                     widget.presentation_target = Some(ImageTarget {
@@ -2759,7 +2808,6 @@ mod tests {
             id: first_completion.id.clone(),
             session_epoch: first_completion.session_epoch,
             target: first_completion.target,
-            revision: first_completion.revision,
             result: match &first_completion.result {
                 RenderResult2D::Frame(frame) => RenderResult2D::Frame(Rendered2D {
                     base: frame.base.clone(),
@@ -2771,7 +2819,7 @@ mod tests {
                     base_pixels: None,
                     overlay_pixels: None,
                 }),
-                RenderResult2D::Superseded | RenderResult2D::Error(_) => unreachable!(),
+                RenderResult2D::Superseded | RenderResult2D::Error(..) => unreachable!(),
             },
         };
         second.handle_completion(&context, &mut Vec::new(), foreign_completion);
@@ -3232,6 +3280,55 @@ mod tests {
         assert!(second.overlay.is_some());
         assert!(second.overlay_pixels.is_some());
         assert!(!second.base.has_straight_view());
+    }
+
+    #[test]
+    fn overlay_uploads_a_patch_only_against_the_installed_frame() {
+        let mut widget = plot_builder(plot()).build();
+        let context = egui::Context::default();
+        let target = ImageTarget {
+            size_px: (640, 360),
+            scale_factor: 1.0,
+            time_seconds: 0.0,
+        };
+        let render = |widget: &mut RuvizPlot, x| {
+            widget.session.apply_input(PlotInputEvent::ShowTooltip {
+                content: "tip".to_owned(),
+                position_px: ViewportPoint::new(x, 80.0),
+            });
+            scheduled_completion(widget, target, context.clone())
+        };
+        let first = render(&mut widget, 100.0);
+        widget.handle_completion(&context, &mut Vec::new(), first);
+        let texture = widget.overlay_texture.as_ref().unwrap().id();
+        let _ = context.run_ui(egui::RawInput::default(), |_| {});
+        let moved = render(&mut widget, 105.0);
+        widget.handle_completion(&context, &mut Vec::new(), moved);
+        let output = context.run_ui(egui::RawInput::default(), |_| {});
+        let (_, update) = output
+            .textures_delta
+            .set
+            .iter()
+            .find(|(id, _)| *id == texture)
+            .unwrap();
+        assert!(update.pos.is_some());
+        assert!(update.image.width() < 640 && update.image.height() < 360);
+
+        let skipped = render(&mut widget, 400.0);
+        let _ = widget.scheduler.complete(skipped.id);
+        let later = render(&mut widget, 410.0);
+        assert!(matches!(&later.result, RenderResult2D::Frame(frame)
+            if matches!(frame.overlay_pixels, Some(OverlayPixels::Patch { .. }))));
+        widget.handle_completion(&context, &mut Vec::new(), later);
+        let output = context.run_ui(egui::RawInput::default(), |_| {});
+        let (_, update) = output
+            .textures_delta
+            .set
+            .iter()
+            .find(|(id, _)| *id == texture)
+            .unwrap();
+        assert!(update.pos.is_none());
+        assert_eq!(update.image.size(), [640, 360]);
     }
 
     #[test]
