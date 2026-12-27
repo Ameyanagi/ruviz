@@ -460,9 +460,7 @@ pub fn render_pie(
     if config.shadow > 0.0 {
         let shadow_color = Color::from_rgb(100, 100, 100).with_alpha(0.3);
         for wedge in &pie_data.wedges {
-            let mut shadow_wedge = *wedge;
-            // Offset shadow
-            let polygon = shadow_wedge.as_polygon(segments);
+            let polygon = wedge.as_polygon(segments);
             let shadow_polygon: Vec<(f32, f32)> = polygon
                 .iter()
                 .map(|(x, y)| {
@@ -524,7 +522,6 @@ pub fn render_pie(
                 // Calculate label position
                 let label_r = label_radius(radius, config.inner_radius, config.label_distance);
 
-                let (lx, ly) = wedge.centroid();
                 let mid_angle = (wedge.start_angle + wedge.end_angle) / 2.0;
                 let label_x = cx + label_r * mid_angle.cos();
                 let label_y = cy + label_r * mid_angle.sin();

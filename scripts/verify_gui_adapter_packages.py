@@ -410,10 +410,10 @@ ruviz = {{ path = {toml_path(core.root)}, default-features = false, features = [
 ruviz-egui = {{ path = {toml_path(package_paths["ruviz-egui"])}, features = ["3d-gpu"] }}
 ruviz-iced = {{ path = {toml_path(package_paths["ruviz-iced"])}, features = ["3d-gpu"] }}
 ruviz-slint = {{ path = {toml_path(package_paths["ruviz-slint"])}, features = ["3d-gpu"] }}
-slint = {{ version = "~1.17", default-features = false, features = ["std", "compat-1-2"] }}
+slint = {{ version = "~1.18", default-features = false, features = ["std", "compat-1-2"] }}
 
 [build-dependencies]
-slint-build = {{ version = "~1.17", features = ["experimental-module-builds"] }}
+slint-build = {{ version = "~1.18", features = ["experimental-module-builds"] }}
 
 [patch.crates-io]
 ruviz = {{ path = {toml_path(core.root)} }}

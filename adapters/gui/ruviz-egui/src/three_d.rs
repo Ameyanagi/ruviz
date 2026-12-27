@@ -5,11 +5,10 @@ use std::sync::{
 
 use egui::{Id, PointerButton, Response, Sense, TextureHandle, Ui};
 use ruviz::core::{
-    BackgroundRenderBackend3D, BackgroundRenderJob3D, BackgroundRenderOutcome3D,
-    BackgroundRenderer3D, CameraSnapshot3D, CameraView3D, Image, ImageFit, InputEvent3D,
-    InteractivePlot3DSession, LatestRequestScheduler, PickHit3D, PlotContextMenuAction,
-    PointerButton3D, RenderedImage3D, ScheduledRequestId, TryIntoPlot3DSession, ViewStamp3D,
-    physical_backing_size,
+    BackgroundRenderBackend3D, BackgroundRenderJob3D, BackgroundRenderer3D, CameraSnapshot3D,
+    CameraView3D, Image, ImageFit, InputEvent3D, InteractivePlot3DSession, LatestRequestScheduler,
+    PickHit3D, PlotContextMenuAction, PointerButton3D, RenderedImage3D, ScheduledRequestId,
+    TryIntoPlot3DSession, ViewStamp3D, physical_backing_size,
 };
 
 use crate::shared::{
@@ -324,8 +323,6 @@ impl RuvizPlot3D {
             }
         }
         let mut events = Vec::new();
-        self.drain_completions(ui.ctx(), &mut events);
-        self.drain_save_completions(&mut events);
 
         let scale_factor = ui.ctx().pixels_per_point();
         let target_size = physical_backing_size(
@@ -344,6 +341,10 @@ impl RuvizPlot3D {
             );
         }
 
+        // Resize first so a completion from the previous target cannot be
+        // installed in the same UI pass that changed the layout.
+        self.drain_completions(ui.ctx(), &mut events);
+        self.drain_save_completions(&mut events);
         let frame_size = self.image_size.unwrap_or(target_size);
         let content = fitted_rect(outer, frame_size, self.fit, scale_factor);
         let visible_content = visible_content_rect(content, outer);
@@ -551,20 +552,20 @@ impl RuvizPlot3D {
         if discard {
             self.last_requested_view = None;
         }
-        if state.install && completed.scene_epoch == self.scene_epoch {
+        if completed.scene_epoch == self.scene_epoch {
             match completed.result {
-                RenderResult3D::Frame(frame, pixels) if !discard => {
-                    match self.session.classify_render(frame) {
-                        BackgroundRenderOutcome3D::Current(frame) => {
-                            self.displayed_view = Some(frame.stamp.view());
-                            self.install_image(context, frame.image, pixels);
-                            self.last_error = None;
-                        }
-                        BackgroundRenderOutcome3D::Superseded { .. } => {}
-                    }
+                RenderResult3D::Frame(frame, pixels)
+                    if !discard
+                        && self
+                            .session
+                            .can_present_render_stamp(frame.stamp, self.displayed_view) =>
+                {
+                    self.displayed_view = Some(frame.stamp.view());
+                    self.install_image(context, frame.image, pixels);
+                    self.last_error = None;
                 }
-                RenderResult3D::Frame(_, _) => {}
-                RenderResult3D::Error(error) => self.record_error(error, events),
+                RenderResult3D::Error(error) if state.install => self.record_error(error, events),
+                _ => {}
             }
         }
         if let Some(next) = state.next {
@@ -1292,17 +1293,8 @@ mod tests {
         }
         widget.session.orbit(20.0, 10.0).unwrap();
         let latest_view = widget.session.view_stamp();
-        let (sent, received) = mpsc::channel();
-        widget.worker = Some(
-            RenderWorker::spawn("ruviz-egui-3d-clipped-resume", move |requests| {
-                while let Ok(work) = requests.recv() {
-                    if sent.send(work).is_err() {
-                        break;
-                    }
-                }
-            })
-            .unwrap(),
-        );
+        let (worker, received) = RenderWorker::capture_requests();
+        widget.worker = Some(worker);
         let _ = context.run_ui(egui::RawInput::default(), |ui| {
             widget.show(ui);
         });
@@ -1311,9 +1303,7 @@ mod tests {
         let _ = context.run_ui(egui::RawInput::default(), |ui| {
             widget.show(ui);
         });
-        let work = received
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .unwrap();
+        let work = received.try_recv().unwrap();
         assert_eq!(work.request.job.stamp().view(), latest_view);
         let image = Image::new(2, 1, vec![40, 80, 160, 255, 40, 80, 160, 255]);
         let pixels = color_image(&image).into();
@@ -1370,6 +1360,70 @@ mod tests {
         assert!(!widget.session.cancel_drag());
         assert!(widget.scheduler.is_idle());
         assert!(widget.worker.is_none());
+    }
+
+    #[test]
+    fn resizing_before_a_completion_is_drained_rejects_the_old_target() {
+        let mut widget = plot3d_builder(plot())
+            .fixed_pixels(160.0, 120.0)
+            .build()
+            .unwrap();
+        let context = egui::Context::default();
+        widget.session.resize(96, 64, 1.0).unwrap();
+        let old_view = widget.session.view_stamp();
+        // Inspect the replacement without leaving a GPU render running at test exit.
+        let (worker, received) = RenderWorker::capture_requests();
+        widget.worker = Some(worker);
+        let completed = scheduled_completion(&mut widget, &context);
+        widget.completion_tx.send(completed).unwrap();
+        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+            widget.show(ui);
+        });
+        assert!(widget.export_image().is_none());
+        let replacement = received.try_recv().unwrap().request.job.stamp().view();
+        assert!(!replacement.same_target(old_view));
+        assert_eq!(replacement, widget.session.view_stamp());
+        assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn zoom_presents_intermediate_frames_while_newer_input_is_queued() {
+        let mut widget = plot3d_builder(plot()).build().unwrap();
+        let context = egui::Context::default();
+        widget.session.resize(160, 120, 1.0).unwrap();
+        // Return each request to the test for deterministic completion, even
+        // in builds that normally select a GPU worker.
+        let (worker, received) = RenderWorker::capture_requests();
+        widget.worker = Some(worker);
+        let initial = widget.session.background_render_job().unwrap();
+        widget.queue_render(initial, context.clone());
+        for step in 0..4 {
+            if step < 3 {
+                widget.session.zoom_by(1.1).unwrap();
+                let job = widget.session.background_render_job().unwrap();
+                widget.queue_render(job, context.clone());
+            }
+            let work = received.try_recv().unwrap();
+            let frame = work.request.job.render().unwrap();
+            let displayed = frame.stamp.view();
+            let pixels = color_image(&frame.image).into();
+            widget.handle_completion(
+                &context,
+                &mut Vec::new(),
+                RenderCompletion3D {
+                    id: work.id,
+                    scene_epoch: work.request.scene_epoch,
+                    result: RenderResult3D::Frame(frame, pixels),
+                },
+            );
+            assert_eq!(widget.displayed_view, Some(displayed));
+            assert_eq!(widget.session.is_view_current(displayed), step == 3);
+        }
+        assert_eq!(widget.displayed_view, Some(widget.session.view_stamp()));
+        assert_eq!(
+            widget.export_image().unwrap().pixels,
+            widget.session.render().unwrap().pixels
+        );
     }
 
     #[test]

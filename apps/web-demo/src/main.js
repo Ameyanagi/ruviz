@@ -21,7 +21,9 @@ const exportStatus = document.getElementById("export-status");
 const mainStatus = document.getElementById("main-status");
 const workerStatus = document.getElementById("worker-status");
 const temporalStatus = document.getElementById("temporal-status");
+const temporalAnnouncement = document.getElementById("temporal-announcement");
 const observableStatus = document.getElementById("observable-status");
+const observableAnnouncement = document.getElementById("observable-announcement");
 
 const mainBackendSelect = document.getElementById("main-backend");
 const temporalTimeInput = document.getElementById("temporal-time");
@@ -118,6 +120,18 @@ function computeObservableSeries(x, phase) {
 }
 
 function status(node, message) {
+  if (node) {
+    node.textContent = message;
+  }
+}
+
+function announce(node, message) {
+  if (!node) {
+    return;
+  }
+  if (node.textContent === message) {
+    return;
+  }
   node.textContent = message;
 }
 
@@ -195,26 +209,59 @@ function bindZoom(prefix, session, canvas) {
   }
 }
 
+function onPageExit(dispose) {
+  window.addEventListener("pagehide", (event) => {
+    // A cached page resumes with the same DOM and sessions on Back/Forward.
+    if (!event.persisted) dispose();
+  });
+}
+
 async function setupMainThreadDemo() {
   const plotTemplate = buildMainPlotTemplate();
-  const session = await createCanvasSession(mainCanvas, {
+  const session = await plotTemplate.mount(mainCanvas, {
     backendPreference: backendPreference(),
   });
 
   const seriesControls = document.getElementById("main-series");
   function syncSeriesControls() {
-    const legend = document.createElement("legend");
+    const count = session.hasPlot() ? session.seriesCount() : 0;
+    const desired = Array.from({ length: count }, (_, index) => ({
+      index,
+      label: session.seriesLabel(index) ?? `Series ${index + 1}`,
+      visible: session.seriesVisible(index),
+    }));
+    const existingInputs = Array.from(
+      seriesControls.querySelectorAll("input[type='checkbox'][data-series-index]"),
+    );
+    const canUpdateInPlace =
+      existingInputs.length === desired.length &&
+      existingInputs.every(
+        (input, index) =>
+          Number(input.dataset.seriesIndex) === desired[index].index &&
+          input.dataset.seriesLabel === desired[index].label,
+      );
+
+    if (canUpdateInPlace) {
+      for (let i = 0; i < desired.length; i += 1) {
+        existingInputs[i].checked = desired[i].visible;
+      }
+      return;
+    }
+
+    const legend = seriesControls.querySelector("legend") ?? document.createElement("legend");
     legend.textContent = "Visible series";
     seriesControls.replaceChildren(legend);
-    for (let i = 0; i < session.seriesCount(); i += 1) {
+    for (const entry of desired) {
       const label = document.createElement("label");
       const input = document.createElement("input");
       input.type = "checkbox";
-      input.checked = session.seriesVisible(i);
+      input.dataset.seriesIndex = String(entry.index);
+      input.dataset.seriesLabel = entry.label;
+      input.checked = entry.visible;
       input.addEventListener("change", () => {
-        session.setSeriesVisible(i, input.checked);
+        session.setSeriesVisible(entry.index, input.checked);
       });
-      label.append(input, ` ${session.seriesLabel(i) ?? `Series ${i + 1}`}`);
+      label.append(input, ` ${entry.label}`);
       seriesControls.append(label);
     }
   }
@@ -227,13 +274,12 @@ async function setupMainThreadDemo() {
   }
 
   async function attachPlot() {
-    await session.setPlot(plotTemplate.clone());
     session.setBackendPreference(backendPreference());
-    session.render();
+    await session.setPlot(plotTemplate.clone());
     syncStatus("ready");
   }
 
-  await attachPlot();
+  syncStatus("ready");
 
   mainBackendSelect.addEventListener("change", () => {
     session.setBackendPreference(backendPreference());
@@ -316,12 +362,12 @@ async function setupMainThreadDemo() {
   });
 
   bindZoom("main", session, mainCanvas);
+  onPageExit(() => session.dispose());
   return session;
 }
 
 async function setupWorkerDemo() {
-  const session = await createWorkerSession(workerCanvas);
-  await session.setPlot(buildWorkerPlot());
+  const session = await buildWorkerPlot().mountWorker(workerCanvas);
 
   status(
     workerStatus,
@@ -341,6 +387,7 @@ async function setupWorkerDemo() {
   });
 
   bindZoom("worker", session, workerCanvas);
+  onPageExit(() => session.dispose());
   return session;
 }
 
@@ -363,8 +410,10 @@ async function setupTemporalDemo() {
     phaseOffset: Math.PI / 3,
     verticalOffset: 0.12,
   });
-  const session = await createCanvasSession(temporalCanvas, { initialTime: 0 });
-  await session.setPlot(buildTemporalPlot(domain, waveSignal, markerDomain, markerSignal));
+  const session = await buildTemporalPlot(domain, waveSignal, markerDomain, markerSignal).mount(
+    temporalCanvas,
+    { initialTime: 0 },
+  );
 
   let currentTime = 0;
   let playing = false;
@@ -378,15 +427,22 @@ async function setupTemporalDemo() {
     );
   }
 
-  function renderTime(nextTime) {
+  function syncTimeDisplay(nextTime) {
     currentTime = ((nextTime % TEMPORAL_DURATION) + TEMPORAL_DURATION) % TEMPORAL_DURATION;
+    const formatted = formatTime(currentTime);
     temporalTimeInput.value = String(currentTime);
-    temporalTimeValue.textContent = formatTime(currentTime);
-    session.setTime(currentTime);
+    temporalTimeInput.setAttribute("aria-valuetext", formatted);
+    temporalTimeValue.textContent = formatted;
     updateStatus();
   }
 
-  function stopPlayback() {
+  function renderTime(nextTime) {
+    syncTimeDisplay(nextTime);
+    session.setTime(currentTime);
+  }
+
+  function stopPlayback({ announcePause = true } = {}) {
+    const wasPlaying = playing;
     playing = false;
     animationStart = null;
     if (rafId !== null) {
@@ -394,7 +450,11 @@ async function setupTemporalDemo() {
       rafId = null;
     }
     temporalPlayButton.textContent = "Play";
+    temporalPlayButton.setAttribute("aria-pressed", "false");
     updateStatus("ready");
+    if (announcePause && wasPlaying) {
+      announce(temporalAnnouncement, `Signal playback paused at ${formatTime(currentTime)}`);
+    }
   }
 
   function animate(timestamp) {
@@ -426,17 +486,25 @@ async function setupTemporalDemo() {
     playing = true;
     animationStart = null;
     temporalPlayButton.textContent = "Pause";
+    temporalPlayButton.setAttribute("aria-pressed", "true");
     updateStatus("ready | playing");
+    announce(temporalAnnouncement, "Signal playback started");
     rafId = requestAnimationFrame(animate);
   });
 
   document.getElementById("temporal-reset").addEventListener("click", () => {
     session.resetView();
     updateStatus(playing ? "ready | playing" : "ready");
+    announce(temporalAnnouncement, "Signal view reset");
   });
 
   document.getElementById("temporal-export").addEventListener("click", async () => {
-    downloadBytes(await session.exportPng(), "ruviz-temporal.png");
+    try {
+      downloadBytes(await session.exportPng(), "ruviz-temporal.png");
+      announce(temporalAnnouncement, "Signal PNG downloaded");
+    } catch (error) {
+      announce(temporalAnnouncement, `Signal export failed: ${describeError(error)}`);
+    }
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -445,7 +513,12 @@ async function setupTemporalDemo() {
     }
   });
 
-  renderTime(0);
+  onPageExit(() => {
+    stopPlayback({ announcePause: false });
+    session.dispose();
+  });
+
+  syncTimeDisplay(0);
   bindZoom("temporal", session, temporalCanvas);
   return session;
 }
@@ -457,10 +530,12 @@ async function setupObservableDemo() {
   const yObservable = createObservable(computeObservableSeries(domain, 0));
   const markerXObservable = createObservable(markerDomain);
   const markerYObservable = createObservable(computeObservableSeries(markerDomain, 0));
-  const session = await createCanvasSession(observableCanvas);
-  await session.setPlot(
-    buildObservablePlot(xObservable, yObservable, markerXObservable, markerYObservable),
-  );
+  const session = await buildObservablePlot(
+    xObservable,
+    yObservable,
+    markerXObservable,
+    markerYObservable,
+  ).mount(observableCanvas);
 
   let currentPhase = 0;
   let playing = false;
@@ -474,22 +549,26 @@ async function setupObservableDemo() {
     );
   }
 
-  function renderPhase(phase) {
+  function syncPhaseDisplay(phase) {
     currentPhase = phase;
-    yObservable.replace(computeObservableSeries(domain, phase));
-
-    const markerValues = computeObservableSeries(markerDomain, phase);
-    markerValues.forEach((value, index) => {
-      markerYObservable.setAt(index, value);
-    });
-
+    const formatted = formatPhase(phase);
     observablePhaseInput.value = String(phase);
-    observablePhaseValue.textContent = formatPhase(phase);
-    session.render();
+    observablePhaseInput.setAttribute("aria-valuetext", formatted);
+    observablePhaseValue.textContent = formatted;
     updateStatus();
   }
 
-  function stopPlayback() {
+  function renderPhase(phase) {
+    syncPhaseDisplay(phase);
+    yObservable.replace(computeObservableSeries(domain, phase));
+
+    markerYObservable.replace(computeObservableSeries(markerDomain, phase));
+
+    session.render();
+  }
+
+  function stopPlayback({ announcePause = true } = {}) {
+    const wasPlaying = playing;
     playing = false;
     animationStart = null;
     if (rafId !== null) {
@@ -497,7 +576,11 @@ async function setupObservableDemo() {
       rafId = null;
     }
     observablePlayButton.textContent = "Play";
+    observablePlayButton.setAttribute("aria-pressed", "false");
     updateStatus("ready");
+    if (announcePause && wasPlaying) {
+      announce(observableAnnouncement, `Live data playback paused at ${formatPhase(currentPhase)}`);
+    }
   }
 
   function animate(timestamp) {
@@ -529,17 +612,25 @@ async function setupObservableDemo() {
     playing = true;
     animationStart = null;
     observablePlayButton.textContent = "Pause";
+    observablePlayButton.setAttribute("aria-pressed", "true");
     updateStatus("ready | playing");
+    announce(observableAnnouncement, "Live data playback started");
     rafId = requestAnimationFrame(animate);
   });
 
   document.getElementById("observable-reset").addEventListener("click", () => {
     session.resetView();
     updateStatus(playing ? "ready | playing" : "ready");
+    announce(observableAnnouncement, "Live data view reset");
   });
 
   document.getElementById("observable-export").addEventListener("click", async () => {
-    downloadBytes(await session.exportPng(), "ruviz-observable.png");
+    try {
+      downloadBytes(await session.exportPng(), "ruviz-observable.png");
+      announce(observableAnnouncement, "Live data PNG downloaded");
+    } catch (error) {
+      announce(observableAnnouncement, `Live data export failed: ${describeError(error)}`);
+    }
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -548,13 +639,19 @@ async function setupObservableDemo() {
     }
   });
 
-  renderPhase(0);
+  onPageExit(() => {
+    stopPlayback({ announcePause: false });
+    session.dispose();
+  });
+
+  syncPhaseDisplay(0);
   bindZoom("observable", session, observableCanvas);
   return session;
 }
 
 async function setupDirectExportDemo() {
   const plot = buildDirectExportPlot();
+  onPageExit(() => plot.dispose());
   status(exportStatus, "ready | public SDK direct export");
 
   document.getElementById("export-direct-png").addEventListener("click", async () => {
@@ -582,6 +679,8 @@ async function main() {
     directExportPlot,
     sdk: {
       createCanvasSession,
+      createObservable,
+      createWorkerSession,
       createPlot,
       createPlotFromSnapshot,
       createSineSignal,
@@ -600,5 +699,7 @@ main().catch((error) => {
   status(mainStatus, message);
   status(workerStatus, message);
   status(temporalStatus, message);
+  announce(temporalAnnouncement, message);
   status(observableStatus, message);
+  announce(observableAnnouncement, message);
 });

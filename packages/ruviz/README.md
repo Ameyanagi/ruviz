@@ -53,7 +53,6 @@ const session = await createCanvasSession(canvas);
 await session.setPlot(
   createPlot().line({ x: [0, 1, 2], y: [0, 1, 0] }).title("Interactive Plot"),
 );
-session.render();
 ```
 
 Use `createWorkerSession(...)` when you want OffscreenCanvas worker rendering:
@@ -67,12 +66,15 @@ const session = await createWorkerSession(canvas, {
   fallbackToMainThread: true,
 });
 await session.setPlot(createPlot().scatter({ x: [0, 1, 2], y: [2, 1, 3] }));
-session.render();
 ```
 
 When `Worker`, `OffscreenCanvas`, or `transferControlToOffscreen()` is missing,
 `createWorkerSession()` returns a `WorkerSession` in `mode === "main-thread"` by
 default. Pass `{ fallbackToMainThread: false }` to throw instead.
+
+`setPlot()` draws the first frame. After changing observable values, call
+`session.render()` to redraw. Worker sessions send the latest values in a new
+snapshot and preserve the viewport. Call `session.dispose()` on unmount.
 
 Both `createCanvasSession()` and `createWorkerSession()` default to
 `autoResize: true` and `bindInput: true`, so pointer, wheel, and resize events

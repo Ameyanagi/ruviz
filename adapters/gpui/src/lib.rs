@@ -50,8 +50,8 @@
 //! ```toml
 //! [dependencies]
 //! gpui = "0.3"
-//! ruviz = "0.15.2"
-//! ruviz-gpui = "0.15.2"
+//! ruviz = "0.16.0"
+//! ruviz-gpui = "0.16.0"
 //! ```
 //!
 //! Then build a normal `ruviz::Plot` or `PreparedPlot` and hand it to the GPUI

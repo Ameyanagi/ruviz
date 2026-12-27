@@ -2,13 +2,9 @@
   "schemaVersion": 1,
   "suite": "interactive",
   "runtime": "wasm",
-  "warnings": [
-    "line-interactive 100k: worker benchmark unavailable (worker session error)",
-    "scatter-interactive 100k: worker benchmark unavailable (worker session error)",
-    "heatmap-interactive 512x512: worker benchmark unavailable (worker session error)"
-  ],
+  "warnings": [],
   "environment": {
-    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/147.0.7727.15 Safari/537.36",
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
     "platform": "MacIntel",
     "hardwareConcurrency": 10,
     "deviceMemory": 32,
@@ -20,7 +16,7 @@
       "defaultBrowserFontRegistered": true,
       "gpuCanvasFastPathAvailable": false
     },
-    "browserVersion": "147.0.7727.15",
+    "browserVersion": "161.0.8219.4",
     "baseUrl": "http://127.0.0.1:4173"
   },
   "results": [
@@ -41,19 +37,19 @@
       "warmupIterations": 1,
       "measuredIterations": 3,
       "sessionMode": null,
-      "byteCount": 58008,
+      "byteCount": 41747,
       "iterationsMs": [
         0,
         0,
-        0.10000002384185791
+        0
       ],
       "summary": {
-        "meanMs": 0.0333333412806193,
+        "meanMs": 0,
         "medianMs": 0,
-        "p95Ms": 0.09000002145767211,
+        "p95Ms": 0,
         "minMs": 0,
-        "maxMs": 0.10000002384185791,
-        "stdevMs": 0.05773504068406567,
+        "maxMs": 0,
+        "stdevMs": 0,
         "throughputElementsPerSec": 0
       }
     },
@@ -77,16 +73,16 @@
       "byteCount": 0,
       "iterationsMs": [
         0,
-        0,
+        0.09999942779541016,
         0
       ],
       "summary": {
-        "meanMs": 0,
+        "meanMs": 0.033333142598470054,
         "medianMs": 0,
-        "p95Ms": 0,
+        "p95Ms": 0.08999948501586913,
         "minMs": 0,
-        "maxMs": 0,
-        "stdevMs": 0,
+        "maxMs": 0.09999942779541016,
+        "stdevMs": 0.05773469655648859,
         "throughputElementsPerSec": 0
       }
     },
@@ -107,19 +103,19 @@
       "warmupIterations": 1,
       "measuredIterations": 3,
       "sessionMode": "main-thread",
-      "byteCount": 58008,
+      "byteCount": 41747,
       "iterationsMs": [
-        0.09999996423721313,
+        0,
         0,
         0
       ],
       "summary": {
-        "meanMs": 0.03333332141240438,
+        "meanMs": 0,
         "medianMs": 0,
-        "p95Ms": 0.08999996781349182,
+        "p95Ms": 0,
         "minMs": 0,
-        "maxMs": 0.09999996423721313,
-        "stdevMs": 0.057735006271307954,
+        "maxMs": 0,
+        "stdevMs": 0,
         "throughputElementsPerSec": 0
       }
     },
@@ -142,414 +138,744 @@
       "sessionMode": "main-thread",
       "byteCount": 0,
       "iterationsMs": [
-        1.2000000476837158,
-        1.199999988079071,
-        1.199999988079071
-      ],
-      "summary": {
-        "meanMs": 1.200000007947286,
-        "medianMs": 1.199999988079071,
-        "p95Ms": 1.2000000417232515,
-        "minMs": 1.199999988079071,
-        "maxMs": 1.2000000476837158,
-        "stdevMs": 3.4412757706023796e-8,
-        "throughputElementsPerSec": 83333334.16117564
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "line-interactive",
-      "plotKind": "line",
-      "sizeLabel": "100k",
-      "boundary": "canvas_session_pan",
-      "outputTarget": "interactive_frame",
-      "elements": 100000,
-      "canvas": {
-        "width": 800,
-        "height": 600,
-        "dpi": 100
-      },
-      "datasetHash": "2f6f4d84fba6f44d0daa657d6a2070458642bd7406dace39417af4b36bc07ce0",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 0,
-      "iterationsMs": [
-        6.899999976158142,
-        6.800000011920929,
-        6.699999988079071
-      ],
-      "summary": {
-        "meanMs": 6.799999992052714,
-        "medianMs": 6.800000011920929,
-        "p95Ms": 6.88999997973442,
-        "minMs": 6.699999988079071,
-        "maxMs": 6.899999976158142,
-        "stdevMs": 0.09999999403953701,
-        "throughputElementsPerSec": 14705882.327160621
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "line-interactive",
-      "plotKind": "line",
-      "sizeLabel": "100k",
-      "boundary": "canvas_session_time",
-      "outputTarget": "interactive_frame",
-      "elements": 100000,
-      "canvas": {
-        "width": 800,
-        "height": 600,
-        "dpi": 100
-      },
-      "datasetHash": "2f6f4d84fba6f44d0daa657d6a2070458642bd7406dace39417af4b36bc07ce0",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 0,
-      "iterationsMs": [
-        6.799999952316284,
-        6.700000047683716,
-        6.699999988079071
-      ],
-      "summary": {
-        "meanMs": 6.733333329359691,
-        "medianMs": 6.700000047683716,
-        "p95Ms": 6.789999961853027,
-        "minMs": 6.699999988079071,
-        "maxMs": 6.799999952316284,
-        "stdevMs": 0.05773498906493679,
-        "throughputElementsPerSec": 14925373.028104888
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "scatter-interactive",
-      "plotKind": "scatter",
-      "sizeLabel": "100k",
-      "boundary": "plot_builder_export_png_cached",
-      "outputTarget": "png_bytes",
-      "elements": 100000,
-      "canvas": {
-        "width": 800,
-        "height": 600,
-        "dpi": 100
-      },
-      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": null,
-      "byteCount": 81963,
-      "iterationsMs": [
-        0,
-        0,
-        0
-      ],
-      "summary": {
-        "meanMs": 0,
-        "medianMs": 0,
-        "p95Ms": 0,
-        "minMs": 0,
-        "maxMs": 0,
-        "stdevMs": 0,
-        "throughputElementsPerSec": 0
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "scatter-interactive",
-      "plotKind": "scatter",
-      "sizeLabel": "100k",
-      "boundary": "canvas_session_set_plot_cached_noop",
-      "outputTarget": "interactive_frame",
-      "elements": 100000,
-      "canvas": {
-        "width": 800,
-        "height": 600,
-        "dpi": 100
-      },
-      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 0,
-      "iterationsMs": [
-        0,
-        0,
-        0
-      ],
-      "summary": {
-        "meanMs": 0,
-        "medianMs": 0,
-        "p95Ms": 0,
-        "minMs": 0,
-        "maxMs": 0,
-        "stdevMs": 0,
-        "throughputElementsPerSec": 0
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "scatter-interactive",
-      "plotKind": "scatter",
-      "sizeLabel": "100k",
-      "boundary": "canvas_session_export_png_cached",
-      "outputTarget": "png_bytes",
-      "elements": 100000,
-      "canvas": {
-        "width": 800,
-        "height": 600,
-        "dpi": 100
-      },
-      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 81963,
-      "iterationsMs": [
-        0,
-        0,
-        0
-      ],
-      "summary": {
-        "meanMs": 0,
-        "medianMs": 0,
-        "p95Ms": 0,
-        "minMs": 0,
-        "maxMs": 0,
-        "stdevMs": 0,
-        "throughputElementsPerSec": 0
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "scatter-interactive",
-      "plotKind": "scatter",
-      "sizeLabel": "100k",
-      "boundary": "canvas_session_hover",
-      "outputTarget": "interactive_frame",
-      "elements": 100000,
-      "canvas": {
-        "width": 800,
-        "height": 600,
-        "dpi": 100
-      },
-      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 0,
-      "iterationsMs": [
-        1.100000023841858,
-        1.0999999642372131,
-        1.100000023841858
-      ],
-      "summary": {
-        "meanMs": 1.100000003973643,
-        "medianMs": 1.100000023841858,
-        "p95Ms": 1.100000023841858,
-        "minMs": 1.0999999642372131,
-        "maxMs": 1.100000023841858,
-        "stdevMs": 3.4412757706023796e-8,
-        "throughputElementsPerSec": 90909088.93868949
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "scatter-interactive",
-      "plotKind": "scatter",
-      "sizeLabel": "100k",
-      "boundary": "canvas_session_pan",
-      "outputTarget": "interactive_frame",
-      "elements": 100000,
-      "canvas": {
-        "width": 800,
-        "height": 600,
-        "dpi": 100
-      },
-      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 0,
-      "iterationsMs": [
-        27.5,
-        26.80000001192093,
-        26.69999998807907
-      ],
-      "summary": {
-        "meanMs": 27,
-        "medianMs": 26.80000001192093,
-        "p95Ms": 27.43000000119209,
-        "minMs": 26.69999998807907,
-        "maxMs": 27.5,
-        "stdevMs": 0.43588989572149184,
-        "throughputElementsPerSec": 3731343.281922348
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "scatter-interactive",
-      "plotKind": "scatter",
-      "sizeLabel": "100k",
-      "boundary": "canvas_session_time",
-      "outputTarget": "interactive_frame",
-      "elements": 100000,
-      "canvas": {
-        "width": 800,
-        "height": 600,
-        "dpi": 100
-      },
-      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 0,
-      "iterationsMs": [
-        27.399999976158142,
-        27.80000001192093,
-        27.5
-      ],
-      "summary": {
-        "meanMs": 27.566666662693024,
-        "medianMs": 27.5,
-        "p95Ms": 27.770000010728836,
-        "minMs": 27.399999976158142,
-        "maxMs": 27.80000001192093,
-        "stdevMs": 0.20816661617206236,
-        "throughputElementsPerSec": 3636363.6363636362
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "heatmap-interactive",
-      "plotKind": "heatmap",
-      "sizeLabel": "512x512",
-      "boundary": "plot_builder_export_png_cached",
-      "outputTarget": "png_bytes",
-      "elements": 262144,
-      "canvas": {
-        "width": 640,
-        "height": 640,
-        "dpi": 100
-      },
-      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": null,
-      "byteCount": 536769,
-      "iterationsMs": [
-        0,
-        0.10000002384185791,
-        0.09999996423721313
-      ],
-      "summary": {
-        "meanMs": 0.06666666269302368,
-        "medianMs": 0.09999996423721313,
-        "p95Ms": 0.10000001788139343,
-        "minMs": 0,
-        "maxMs": 0.10000002384185791,
-        "stdevMs": 0.0577350234776945,
-        "throughputElementsPerSec": 2621440937.500335
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "heatmap-interactive",
-      "plotKind": "heatmap",
-      "sizeLabel": "512x512",
-      "boundary": "canvas_session_set_plot_cached_noop",
-      "outputTarget": "interactive_frame",
-      "elements": 262144,
-      "canvas": {
-        "width": 640,
-        "height": 640,
-        "dpi": 100
-      },
-      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 0,
-      "iterationsMs": [
-        0,
-        0,
-        0
-      ],
-      "summary": {
-        "meanMs": 0,
-        "medianMs": 0,
-        "p95Ms": 0,
-        "minMs": 0,
-        "maxMs": 0,
-        "stdevMs": 0,
-        "throughputElementsPerSec": 0
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "heatmap-interactive",
-      "plotKind": "heatmap",
-      "sizeLabel": "512x512",
-      "boundary": "canvas_session_export_png_cached",
-      "outputTarget": "png_bytes",
-      "elements": 262144,
-      "canvas": {
-        "width": 640,
-        "height": 640,
-        "dpi": 100
-      },
-      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 536769,
-      "iterationsMs": [
-        0,
-        0.09999996423721313,
-        0
-      ],
-      "summary": {
-        "meanMs": 0.03333332141240438,
-        "medianMs": 0,
-        "p95Ms": 0.08999996781349182,
-        "minMs": 0,
-        "maxMs": 0.09999996423721313,
-        "stdevMs": 0.057735006271307954,
-        "throughputElementsPerSec": 0
-      }
-    },
-    {
-      "implementation": "ruviz",
-      "scenarioId": "heatmap-interactive",
-      "plotKind": "heatmap",
-      "sizeLabel": "512x512",
-      "boundary": "canvas_session_hover",
-      "outputTarget": "interactive_frame",
-      "elements": 262144,
-      "canvas": {
-        "width": 640,
-        "height": 640,
-        "dpi": 100
-      },
-      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
-      "warmupIterations": 1,
-      "measuredIterations": 3,
-      "sessionMode": "main-thread",
-      "byteCount": 0,
-      "iterationsMs": [
+        1.3999996185302734,
         1,
-        0.9000000357627869,
-        1
+        0.8999996185302734
       ],
       "summary": {
-        "meanMs": 0.9666666785875956,
+        "meanMs": 1.0999997456868489,
         "medianMs": 1,
-        "p95Ms": 1,
-        "minMs": 0.9000000357627869,
-        "maxMs": 1,
-        "stdevMs": 0.057735006271307954,
-        "throughputElementsPerSec": 262144000
+        "p95Ms": 1.359999656677246,
+        "minMs": 0.8999996185302734,
+        "maxMs": 1.3999996185302734,
+        "stdevMs": 0.2645750590155388,
+        "throughputElementsPerSec": 100000000
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "line-interactive",
+      "plotKind": "line",
+      "sizeLabel": "100k",
+      "boundary": "canvas_session_pan",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "2f6f4d84fba6f44d0daa657d6a2070458642bd7406dace39417af4b36bc07ce0",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 0,
+      "iterationsMs": [
+        81,
+        77.70000076293945,
+        80.59999942779541
+      ],
+      "summary": {
+        "meanMs": 79.76666673024495,
+        "medianMs": 80.59999942779541,
+        "p95Ms": 80.95999994277955,
+        "minMs": 77.70000076293945,
+        "maxMs": 81,
+        "stdevMs": 1.8009251177533971,
+        "throughputElementsPerSec": 1240694.7978899658
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "line-interactive",
+      "plotKind": "line",
+      "sizeLabel": "100k",
+      "boundary": "canvas_session_time",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "2f6f4d84fba6f44d0daa657d6a2070458642bd7406dace39417af4b36bc07ce0",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 0,
+      "iterationsMs": [
+        75.59999942779541,
+        77.5,
+        78.40000057220459
+      ],
+      "summary": {
+        "meanMs": 77.16666666666667,
+        "medianMs": 77.5,
+        "p95Ms": 78.31000051498413,
+        "minMs": 75.59999942779541,
+        "maxMs": 78.40000057220459,
+        "stdevMs": 1.4294526699077912,
+        "throughputElementsPerSec": 1290322.5806451612
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "line-interactive",
+      "plotKind": "line",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_set_plot",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "2f6f4d84fba6f44d0daa657d6a2070458642bd7406dace39417af4b36bc07ce0",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        89.89999961853027,
+        90.20000076293945,
+        91.19999980926514
+      ],
+      "summary": {
+        "meanMs": 90.43333339691162,
+        "medianMs": 90.20000076293945,
+        "p95Ms": 91.09999990463257,
+        "minMs": 89.89999961853027,
+        "maxMs": 91.19999980926514,
+        "stdevMs": 0.6806858398225737,
+        "throughputElementsPerSec": 1108647.4407335825
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "line-interactive",
+      "plotKind": "line",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_export_png_cached",
+      "outputTarget": "png_bytes",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "2f6f4d84fba6f44d0daa657d6a2070458642bd7406dace39417af4b36bc07ce0",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 41747,
+      "iterationsMs": [
+        0.09999942779541016,
+        0.10000038146972656,
+        0.09999942779541016
+      ],
+      "summary": {
+        "meanMs": 0.09999974568684895,
+        "medianMs": 0.09999942779541016,
+        "p95Ms": 0.10000028610229493,
+        "minMs": 0.09999942779541016,
+        "maxMs": 0.10000038146972656,
+        "stdevMs": 5.506041232963808e-7,
+        "throughputElementsPerSec": 1000005722.0786405
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "line-interactive",
+      "plotKind": "line",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_hover",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "2f6f4d84fba6f44d0daa657d6a2070458642bd7406dace39417af4b36bc07ce0",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        1.8000001907348633,
+        1.1999998092651367,
+        0.8000001907348633
+      ],
+      "summary": {
+        "meanMs": 1.2666667302449544,
+        "medianMs": 1.1999998092651367,
+        "p95Ms": 1.7400001525878905,
+        "minMs": 0.8000001907348633,
+        "maxMs": 1.8000001907348633,
+        "stdevMs": 0.503322320948214,
+        "throughputElementsPerSec": 83333346.57881206
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "line-interactive",
+      "plotKind": "line",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_pan",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "2f6f4d84fba6f44d0daa657d6a2070458642bd7406dace39417af4b36bc07ce0",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        80,
+        88.80000019073486,
+        80.89999961853027
+      ],
+      "summary": {
+        "meanMs": 83.23333326975505,
+        "medianMs": 80.89999961853027,
+        "p95Ms": 88.01000013351441,
+        "minMs": 80,
+        "maxMs": 88.80000019073486,
+        "stdevMs": 4.8418318109148375,
+        "throughputElementsPerSec": 1236093.9489682624
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "line-interactive",
+      "plotKind": "line",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_time",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "2f6f4d84fba6f44d0daa657d6a2070458642bd7406dace39417af4b36bc07ce0",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        80,
+        80.69999980926514,
+        81
+      ],
+      "summary": {
+        "meanMs": 80.56666660308838,
+        "medianMs": 80.69999980926514,
+        "p95Ms": 80.96999998092652,
+        "minMs": 80,
+        "maxMs": 81,
+        "stdevMs": 0.5131601191655781,
+        "throughputElementsPerSec": 1239157.375915124
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "plot_builder_export_png_cached",
+      "outputTarget": "png_bytes",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": null,
+      "byteCount": 36761,
+      "iterationsMs": [
+        0,
+        0,
+        0
+      ],
+      "summary": {
+        "meanMs": 0,
+        "medianMs": 0,
+        "p95Ms": 0,
+        "minMs": 0,
+        "maxMs": 0,
+        "stdevMs": 0,
+        "throughputElementsPerSec": 0
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "canvas_session_set_plot_cached_noop",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 0,
+      "iterationsMs": [
+        0,
+        0,
+        0
+      ],
+      "summary": {
+        "meanMs": 0,
+        "medianMs": 0,
+        "p95Ms": 0,
+        "minMs": 0,
+        "maxMs": 0,
+        "stdevMs": 0,
+        "throughputElementsPerSec": 0
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "canvas_session_export_png_cached",
+      "outputTarget": "png_bytes",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 36761,
+      "iterationsMs": [
+        0,
+        0,
+        0.10000038146972656
+      ],
+      "summary": {
+        "meanMs": 0.03333346048990885,
+        "medianMs": 0,
+        "p95Ms": 0.0900003433227539,
+        "minMs": 0,
+        "maxMs": 0.10000038146972656,
+        "stdevMs": 0.0577352471606119,
+        "throughputElementsPerSec": 0
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "canvas_session_hover",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 0,
+      "iterationsMs": [
+        0.09999942779541016,
+        0.7000007629394531,
+        0.09999942779541016
+      ],
+      "summary": {
+        "meanMs": 0.2999998728434245,
+        "medianMs": 0.09999942779541016,
+        "p95Ms": 0.6400006294250488,
+        "minMs": 0.09999942779541016,
+        "maxMs": 0.7000007629394531,
+        "stdevMs": 0.34641093235954806,
+        "throughputElementsPerSec": 1000005722.0786405
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "canvas_session_pan",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 0,
+      "iterationsMs": [
+        67.69999980926514,
+        69.5,
+        71.30000019073486
+      ],
+      "summary": {
+        "meanMs": 69.5,
+        "medianMs": 69.5,
+        "p95Ms": 71.12000017166137,
+        "minMs": 67.69999980926514,
+        "maxMs": 71.30000019073486,
+        "stdevMs": 1.8000001907348633,
+        "throughputElementsPerSec": 1438848.9208633092
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "canvas_session_time",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 0,
+      "iterationsMs": [
+        69.59999942779541,
+        68.5,
+        69.5
+      ],
+      "summary": {
+        "meanMs": 69.19999980926514,
+        "medianMs": 69.5,
+        "p95Ms": 69.58999948501587,
+        "minMs": 68.5,
+        "maxMs": 69.59999942779541,
+        "stdevMs": 0.6082760648901724,
+        "throughputElementsPerSec": 1438848.9208633092
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_set_plot",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        78.40000057220459,
+        81.19999980926514,
+        79.5
+      ],
+      "summary": {
+        "meanMs": 79.70000012715657,
+        "medianMs": 79.5,
+        "p95Ms": 81.02999982833862,
+        "minMs": 78.40000057220459,
+        "maxMs": 81.19999980926514,
+        "stdevMs": 1.410673232904026,
+        "throughputElementsPerSec": 1257861.6352201258
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_export_png_cached",
+      "outputTarget": "png_bytes",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 36761,
+      "iterationsMs": [
+        0,
+        0.10000038146972656,
+        0.09999942779541016
+      ],
+      "summary": {
+        "meanMs": 0.0666666030883789,
+        "medianMs": 0.09999942779541016,
+        "p95Ms": 0.10000028610229493,
+        "minMs": 0,
+        "maxMs": 0.10000038146972656,
+        "stdevMs": 0.05773497186051936,
+        "throughputElementsPerSec": 1000005722.0786405
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_hover",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        0.2999992370605469,
+        1.8000001907348633,
+        0.3000001907348633
+      ],
+      "summary": {
+        "meanMs": 0.7999998728434244,
+        "medianMs": 0.3000001907348633,
+        "p95Ms": 1.6500001907348631,
+        "minMs": 0.2999992370605469,
+        "maxMs": 1.8000001907348633,
+        "stdevMs": 0.8660256790866316,
+        "throughputElementsPerSec": 333333121.40584224
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_pan",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        74.60000038146973,
+        76.89999961853027,
+        72.5
+      ],
+      "summary": {
+        "meanMs": 74.66666666666667,
+        "medianMs": 74.60000038146973,
+        "p95Ms": 76.66999969482421,
+        "minMs": 72.5,
+        "maxMs": 76.89999961853027,
+        "stdevMs": 2.2007572460299,
+        "throughputElementsPerSec": 1340482.5668719367
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "scatter-interactive",
+      "plotKind": "scatter",
+      "sizeLabel": "100k",
+      "boundary": "worker_session_time",
+      "outputTarget": "interactive_frame",
+      "elements": 100000,
+      "canvas": {
+        "width": 800,
+        "height": 600,
+        "dpi": 100
+      },
+      "datasetHash": "9b915818dcf193676085e4576d8ec0caa695fc6f4c313178bf8c01cd227ae3d9",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        74.09999942779541,
+        76.80000019073486,
+        74.19999980926514
+      ],
+      "summary": {
+        "meanMs": 75.03333314259847,
+        "medianMs": 74.19999980926514,
+        "p95Ms": 76.5400001525879,
+        "minMs": 74.09999942779541,
+        "maxMs": 76.80000019073486,
+        "stdevMs": 1.530795336843479,
+        "throughputElementsPerSec": 1347708.8983430602
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "heatmap-interactive",
+      "plotKind": "heatmap",
+      "sizeLabel": "512x512",
+      "boundary": "plot_builder_export_png_cached",
+      "outputTarget": "png_bytes",
+      "elements": 262144,
+      "canvas": {
+        "width": 640,
+        "height": 640,
+        "dpi": 100
+      },
+      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": null,
+      "byteCount": 535095,
+      "iterationsMs": [
+        0.10000038146972656,
+        0.09999942779541016,
+        0.10000038146972656
+      ],
+      "summary": {
+        "meanMs": 0.10000006357828777,
+        "medianMs": 0.10000038146972656,
+        "p95Ms": 0.10000038146972656,
+        "minMs": 0.09999942779541016,
+        "maxMs": 0.10000038146972656,
+        "stdevMs": 5.506041232963808e-7,
+        "throughputElementsPerSec": 2621430000.0381465
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "heatmap-interactive",
+      "plotKind": "heatmap",
+      "sizeLabel": "512x512",
+      "boundary": "canvas_session_set_plot_cached_noop",
+      "outputTarget": "interactive_frame",
+      "elements": 262144,
+      "canvas": {
+        "width": 640,
+        "height": 640,
+        "dpi": 100
+      },
+      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 0,
+      "iterationsMs": [
+        0,
+        0,
+        0
+      ],
+      "summary": {
+        "meanMs": 0,
+        "medianMs": 0,
+        "p95Ms": 0,
+        "minMs": 0,
+        "maxMs": 0,
+        "stdevMs": 0,
+        "throughputElementsPerSec": 0
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "heatmap-interactive",
+      "plotKind": "heatmap",
+      "sizeLabel": "512x512",
+      "boundary": "canvas_session_export_png_cached",
+      "outputTarget": "png_bytes",
+      "elements": 262144,
+      "canvas": {
+        "width": 640,
+        "height": 640,
+        "dpi": 100
+      },
+      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 535095,
+      "iterationsMs": [
+        0.10000038146972656,
+        0,
+        0.19999980926513672
+      ],
+      "summary": {
+        "meanMs": 0.10000006357828777,
+        "medianMs": 0.10000038146972656,
+        "p95Ms": 0.1899998664855957,
+        "minMs": 0,
+        "maxMs": 0.19999980926513672,
+        "stdevMs": 0.0999999046329473,
+        "throughputElementsPerSec": 2621430000.0381465
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "heatmap-interactive",
+      "plotKind": "heatmap",
+      "sizeLabel": "512x512",
+      "boundary": "canvas_session_hover",
+      "outputTarget": "interactive_frame",
+      "elements": 262144,
+      "canvas": {
+        "width": 640,
+        "height": 640,
+        "dpi": 100
+      },
+      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "main-thread",
+      "byteCount": 0,
+      "iterationsMs": [
+        0.5999994277954102,
+        0.5,
+        0.7000007629394531
+      ],
+      "summary": {
+        "meanMs": 0.6000000635782877,
+        "medianMs": 0.5999994277954102,
+        "p95Ms": 0.6900006294250489,
+        "minMs": 0.5,
+        "maxMs": 0.7000007629394531,
+        "stdevMs": 0.10000038147124238,
+        "throughputElementsPerSec": 436907083.3337307
       }
     },
     {
@@ -571,18 +897,150 @@
       "sessionMode": "main-thread",
       "byteCount": 0,
       "iterationsMs": [
-        9.5,
-        9.399999976158142,
-        9.300000011920929
+        17.399999618530273,
+        17.40000057220459,
+        17.5
       ],
       "summary": {
-        "meanMs": 9.399999996026358,
-        "medianMs": 9.399999976158142,
-        "p95Ms": 9.489999997615815,
-        "minMs": 9.300000011920929,
-        "maxMs": 9.5,
-        "stdevMs": 0.09999999403953701,
-        "throughputElementsPerSec": 27887659.645201452
+        "meanMs": 17.43333339691162,
+        "medianMs": 17.40000057220459,
+        "p95Ms": 17.49000005722046,
+        "minMs": 17.399999618530273,
+        "maxMs": 17.5,
+        "stdevMs": 0.05773497186051936,
+        "throughputElementsPerSec": 15065746.630994862
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "heatmap-interactive",
+      "plotKind": "heatmap",
+      "sizeLabel": "512x512",
+      "boundary": "worker_session_set_plot",
+      "outputTarget": "interactive_frame",
+      "elements": 262144,
+      "canvas": {
+        "width": 640,
+        "height": 640,
+        "dpi": 100
+      },
+      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        39.29999923706055,
+        38,
+        35.30000019073486
+      ],
+      "summary": {
+        "meanMs": 37.53333314259847,
+        "medianMs": 38,
+        "p95Ms": 39.169999313354495,
+        "minMs": 35.30000019073486,
+        "maxMs": 39.29999923706055,
+        "stdevMs": 2.040424357700956,
+        "throughputElementsPerSec": 6898526.315789474
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "heatmap-interactive",
+      "plotKind": "heatmap",
+      "sizeLabel": "512x512",
+      "boundary": "worker_session_export_png_cached",
+      "outputTarget": "png_bytes",
+      "elements": 262144,
+      "canvas": {
+        "width": 640,
+        "height": 640,
+        "dpi": 100
+      },
+      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 535095,
+      "iterationsMs": [
+        0.3000001907348633,
+        0.3000001907348633,
+        0.3000001907348633
+      ],
+      "summary": {
+        "meanMs": 0.3000001907348633,
+        "medianMs": 0.3000001907348633,
+        "p95Ms": 0.3000001907348633,
+        "minMs": 0.3000001907348633,
+        "maxMs": 0.3000001907348633,
+        "stdevMs": 0,
+        "throughputElementsPerSec": 873812777.778131
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "heatmap-interactive",
+      "plotKind": "heatmap",
+      "sizeLabel": "512x512",
+      "boundary": "worker_session_hover",
+      "outputTarget": "interactive_frame",
+      "elements": 262144,
+      "canvas": {
+        "width": 640,
+        "height": 640,
+        "dpi": 100
+      },
+      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        1.3999996185302734,
+        0.6999998092651367,
+        1.1999998092651367
+      ],
+      "summary": {
+        "meanMs": 1.0999997456868489,
+        "medianMs": 1.1999998092651367,
+        "p95Ms": 1.3799996376037598,
+        "minMs": 0.6999998092651367,
+        "maxMs": 1.3999996185302734,
+        "stdevMs": 0.36055504819590745,
+        "throughputElementsPerSec": 218453368.0555611
+      }
+    },
+    {
+      "implementation": "ruviz",
+      "scenarioId": "heatmap-interactive",
+      "plotKind": "heatmap",
+      "sizeLabel": "512x512",
+      "boundary": "worker_session_pan",
+      "outputTarget": "interactive_frame",
+      "elements": 262144,
+      "canvas": {
+        "width": 640,
+        "height": 640,
+        "dpi": 100
+      },
+      "datasetHash": "d6e83388d86d7ccf73c04735510f2453502c221c0a33edab5818c4f79f4e3ec7",
+      "warmupIterations": 1,
+      "measuredIterations": 3,
+      "sessionMode": "worker",
+      "byteCount": 0,
+      "iterationsMs": [
+        17.200000762939453,
+        17.09999942779541,
+        18.600000381469727
+      ],
+      "summary": {
+        "meanMs": 17.633333524068195,
+        "medianMs": 17.200000762939453,
+        "p95Ms": 18.460000419616698,
+        "minMs": 17.09999942779541,
+        "maxMs": 18.600000381469727,
+        "stdevMs": 0.838649913048681,
+        "throughputElementsPerSec": 15240929.556517065
       }
     }
   ]

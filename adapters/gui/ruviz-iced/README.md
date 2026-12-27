@@ -11,7 +11,7 @@ ndarray support, and Linux window backends. Smaller applications can disable
 defaults and select what they use:
 
 ```toml
-ruviz-iced = { version = "0.15.2", default-features = false, features = ["parallel", "x11"] }
+ruviz-iced = { version = "0.16.0", default-features = false, features = ["parallel", "x11"] }
 ```
 
 | Feature | Effect |
@@ -195,7 +195,7 @@ to enable it:
 ```toml
 [dependencies]
 iced = { version = "0.14", features = ["wgpu", "crisp"] }
-ruviz-iced = "0.15.2"
+ruviz-iced = "0.16.0"
 ```
 
 - `wgpu` — GPU presentation. Without it Iced falls back to the `tiny-skia` CPU

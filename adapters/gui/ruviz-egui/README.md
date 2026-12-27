@@ -50,7 +50,9 @@ overlay updates. `stats.current_fps` is the reciprocal of core render time.
 2D frames are presented as two stacked textures — the plot base and the
 interaction overlay — and are never flattened on the CPU for display. A hover,
 tooltip, or brush update leaves the base layer untouched, so only the
-overlay texture is re-uploaded. Saving or copying the plot composes the two
+changed rectangle of the overlay is uploaded when the previous frame is
+still installed. If an intermediate frame was skipped, the widget uploads
+the complete overlay to avoid stale pixels. Saving or copying the plot composes the two
 layers on demand. Changed layers are converted into egui pixels on the render
 worker. A clean cached layer is converted on the UI thread only if its earlier
 dirty completion never reached this widget. All rendering for one widget
@@ -157,7 +159,7 @@ data support, and ruviz's parallel rendering. Each is optional:
 For a host that supplies its own egui fonts and export UI:
 
 ```toml
-ruviz-egui = { version = "0.15.2", default-features = false, features = ["parallel"] }
+ruviz-egui = { version = "0.16.0", default-features = false, features = ["parallel"] }
 ```
 
 Without `file-dialog`, the context menu omits Save PNG.

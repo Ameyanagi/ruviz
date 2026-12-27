@@ -40,6 +40,11 @@ def main() -> int:
     py_typed = importlib.resources.files("ruviz").joinpath("py.typed")
     assert py_typed.is_file(), "the distribution does not ship ruviz/py.typed"
 
+    package_dir = module_path.parent
+    assert not list(package_dir.rglob("*.wasm")), "widget already embeds the WASM module"
+    widget_bytes = (package_dir / "widget.js").stat().st_size
+    assert 0 < widget_bytes < 6_000_000, f"unexpected widget bundle size: {widget_bytes}"
+
     _check_widget_extra(ruviz)
 
     if args.no_native_show:

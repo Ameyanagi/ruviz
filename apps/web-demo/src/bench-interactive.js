@@ -1,7 +1,5 @@
 import { createCanvasSession, createPlot, createSineSignal, getRuntimeCapabilities } from "ruviz";
 
-let workerModuleUrl = null;
-
 function setStatus(message) {
   const status = document.getElementById("status");
   if (status) {
@@ -174,16 +172,30 @@ function scenarioRuns(manifest, mode) {
   return runs;
 }
 
+function createCheckedSineSignal(options) {
+  const signal = createSineSignal(options);
+  const [expectedStart, expectedEnd] = options.domain;
+  if (
+    signal.options.domainStart !== expectedStart ||
+    signal.options.domainEnd !== expectedEnd ||
+    signal.options.points !== options.points
+  ) {
+    throw new Error(
+      `unexpected sine signal normalization: got domain [${signal.options.domainStart}, ${signal.options.domainEnd}] for points=${signal.options.points}`,
+    );
+  }
+  return signal;
+}
+
 function buildPlot(run, dataset) {
   const plot = createPlot().sizePx(run.canvas.width, run.canvas.height).theme("light").ticks(false);
   switch (run.plotKind) {
     case "line":
       return plot.line({
         x: dataset.x,
-        y: createSineSignal({
+        y: createCheckedSineSignal({
           points: dataset.x.length,
-          domainStart: 0,
-          domainEnd: 200,
+          domain: [0, 200],
           amplitude: 1,
           cycles: 6,
           phaseVelocity: 1.5,
@@ -194,10 +206,9 @@ function buildPlot(run, dataset) {
     case "scatter":
       return plot.scatter({
         x: dataset.x,
-        y: createSineSignal({
+        y: createCheckedSineSignal({
           points: dataset.x.length,
-          domainStart: 0,
-          domainEnd: 1,
+          domain: [0, 1],
           amplitude: 0.22,
           cycles: 5,
           phaseVelocity: 1.1,
@@ -317,18 +328,23 @@ class BenchWorkerSession {
   }
 
   async init() {
-    if (!workerModuleUrl) {
-      workerModuleUrl = new URL("./bench-session-worker.ts", import.meta.url);
-    }
-
-    const worker = new Worker(workerModuleUrl, { type: "module" });
+    // Keep the URL inline so Vite compiles the TypeScript worker and its imports.
+    const worker = new Worker(new URL("./bench-session-worker.ts", import.meta.url), {
+      type: "module",
+    });
     this.#worker = worker;
     const ready = new Promise((resolve, reject) => {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;
       worker.onmessage = (event) => this.#handleMessage(event);
-      worker.onerror = (event) => reject(new Error(event.message || "worker session error"));
-      worker.onmessageerror = () => reject(new Error("worker session message decoding failed"));
+      const fail = (error) => {
+        reject(error);
+        for (const handlers of this.#pending.values()) handlers.reject(error);
+        this.#pending.clear();
+        this.dispose();
+      };
+      worker.onerror = (event) => fail(new Error(event.message || "worker session error"));
+      worker.onmessageerror = () => fail(new Error("worker session message decoding failed"));
     });
 
     const offscreen = this.#canvas.transferControlToOffscreen();
@@ -429,16 +445,9 @@ class BenchWorkerSession {
     return this.#request("exportPng", {});
   }
 
-  async destroy() {
-    if (!this.#worker) {
-      return;
-    }
-    try {
-      await this.#request("destroy", {});
-    } finally {
-      this.#worker.terminate();
-      this.#worker = null;
-    }
+  dispose() {
+    this.#worker?.terminate();
+    this.#worker = null;
   }
 }
 
@@ -568,9 +577,8 @@ async function benchmarkCanvasSession(run, dataset, plot) {
 async function benchmarkWorkerSession(run, dataset, snapshot) {
   const canvas = createHiddenCanvas(run);
   const session = new BenchWorkerSession(canvas);
-  await session.init();
-
   try {
+    await session.init();
     await session.setPlot(snapshot);
     const results = [];
 
@@ -680,7 +688,7 @@ async function benchmarkWorkerSession(run, dataset, snapshot) {
 
     return results;
   } finally {
-    await session.destroy();
+    session.dispose();
     destroyCanvas(canvas);
   }
 }
@@ -756,5 +764,5 @@ async function run(manifest, mode = "full") {
   };
 }
 
-window.__ruvizInteractiveBenchmark = { run };
+window.__ruvizInteractiveBenchmark = { run, buildDataset, buildPlot };
 setStatus("ready");

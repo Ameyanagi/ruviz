@@ -104,11 +104,13 @@ export class OffscreenWebGPU3DCanvasSession {
 export class ObservableVecF64 {
   [key: string]: any;
   constructor(values: Float64Array);
+  free(): void;
 }
 
 export class SignalVecF64 {
   [key: string]: any;
   static sineWave(...args: number[]): SignalVecF64;
+  free(): void;
 }
 
 export class WebCanvasSession {
@@ -123,7 +125,7 @@ export class OffscreenCanvasSession {
 
 export function register_default_browser_fonts_js(): void;
 export function register_font_bytes_js(bytes: Uint8Array): void;
-export function web_runtime_capabilities(): Record<string, boolean>;
+export function web_runtime_capabilities(): { free(): void };
 """
 MAIN_RE = re.compile(r"\b(?:async\s+)?fn\s+main\s*\([^)]*\)\s*(?P<return>->)?")
 RUST_SNIPPET_ASSET_FIXTURES = {
@@ -799,10 +801,9 @@ def check_typescript_snippets(fences: list[CodeFence]) -> list[str]:
                         "strict": True,
                         "noEmit": True,
                         "skipLibCheck": True,
-                        "baseUrl": ".",
                         "paths": {
-                            "ruviz": ["ruviz/src/index.ts"],
-                            "ruviz/raw": ["ruviz/generated/raw/ruviz_web_raw.d.ts"],
+                            "ruviz": ["./ruviz/src/index.ts"],
+                            "ruviz/raw": ["./ruviz/generated/raw/ruviz_web_raw.d.ts"],
                         },
                     },
                     "files": files,
@@ -943,7 +944,11 @@ def check_documented_version_pins() -> list[str]:
 
     patterns = {crate: version_pin_pattern(crate) for crate in versions}
     errors: list[str] = []
-    for relative in tracked_files("*.md"):
+    paths = set(tracked_files("*.md"))
+    # The crate-level rustdoc also contains installation snippets.
+    if (ROOT / "src/lib.rs").is_file():
+        paths.add("src/lib.rs")
+    for relative in paths:
         if relative.startswith("docs/releases/") or Path(relative).name in {
             "CHANGELOG.md",
             "CHANGELOG-py.md",

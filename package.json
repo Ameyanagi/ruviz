@@ -1,7 +1,7 @@
 {
   "name": "ruviz-workspace",
   "private": true,
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "workspaces": [
     "packages/*",
     "apps/*"
@@ -11,7 +11,7 @@
     "lint:web": "oxlint --deny-warnings packages/ruviz/src packages/ruviz/tests apps/web-demo/src apps/web-demo/tests apps/web-demo/playwright.config.js",
     "format:web": "oxfmt --check packages/ruviz/src packages/ruviz/tests apps/web-demo/src apps/web-demo/tests apps/web-demo/playwright.config.js",
     "format:web:write": "oxfmt --write packages/ruviz/src packages/ruviz/tests apps/web-demo/src apps/web-demo/tests apps/web-demo/playwright.config.js",
-    "test:web-sdk": "bun test packages/ruviz/tests",
+    "test:web-sdk": "bun test --isolate ./packages/ruviz/tests",
     "check:web": "bun run lint:web && bun run format:web && bun run test:web-sdk",
     "build:web-sdk": "bun run --cwd packages/ruviz build",
     "build:web-demo": "bun run --cwd apps/web-demo build",
@@ -33,9 +33,9 @@
     "pack:web-sdk": "bun run --cwd packages/ruviz verify:pack"
   },
   "devDependencies": {
-    "@playwright/test": "^1.59.1",
-    "lefthook": "^2.1.5",
-    "oxfmt": "^0.42.0",
-    "oxlint": "^1.57.0"
+    "@playwright/test": "^1.66.1",
+    "lefthook": "^2.3.3",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0"
   }
 }

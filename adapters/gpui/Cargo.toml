@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "ruviz-gpui"
-version = "0.15.2"
+version = "0.16.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -25,7 +25,7 @@ gpu = ["ruviz/gpu", "dep:objc2-core-foundation", "dep:objc2-core-video"]
 "3d-gpu" = ["3d", "gpu"]
 
 [dependencies]
-ruviz = { version = "0.15.2", path = "../..", default-features = false }
+ruviz = { version = "0.16.0", path = "../..", default-features = false }
 image = { version = "0.25", default-features = false }
 smallvec = "1.15"
 futures = "0.3"

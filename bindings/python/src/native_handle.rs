@@ -1177,9 +1177,9 @@ impl NativePlotHandle {
     }
 
     fn dpi(&mut self, dpi: u32) -> PyResult<()> {
-        if dpi == 0 {
+        if dpi < 72 {
             return Err(PyValueError::new_err(
-                "plot dpi must be an integer greater than zero",
+                "plot dpi must be an integer between 72 and 4294967295",
             ));
         }
         self.state.dpi = Some(dpi);

@@ -186,7 +186,14 @@ type Dispatcher = Arc<dyn Fn(UiTask) -> Result<(), String> + Send + Sync + 'stat
 type PointerCallback = Arc<dyn Fn(PointerReport) + Send + Sync + 'static>;
 type ErrorCallback = Arc<dyn Fn(AdapterError) + Send + Sync + 'static>;
 type RuntimeConfigSink =
-    Arc<dyn Fn(SlotId, InteractionMode, ImageFit, f32, bool, bool) + Send + Sync + 'static>;
+    Arc<dyn Fn(SlotId, InteractionMode, ImageFit, f32, bool, FrameStatus) + Send + Sync + 'static>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameStatus {
+    Missing,
+    Stale,
+    Current,
+}
 
 #[cfg(feature = "3d")]
 type PickCallback = Arc<dyn Fn(SlotId, ruviz::core::PickHit3D) + Send + Sync + 'static>;
@@ -215,7 +222,7 @@ struct ControllerCallbacks {
 /// A controller with an overlay sink (see [`RuvizController::on_overlay`],
 /// installed automatically by [`RuvizController::attach`]) presents the plot
 /// base and its interaction overlay as two stacked Slint images, so a hover,
-/// tooltip, brush, or annotation change only re-uploads the small overlay and
+/// tooltip, brush, or annotation change only re-uploads the overlay and
 /// the renderer composites the layers. Without an overlay sink the controller
 /// blends the two layers itself and installs one flat image.
 #[derive(Clone)]
@@ -241,7 +248,7 @@ struct SlotState {
     incarnation: u64,
     options: SlotOptions,
     layout: SlotLayout,
-    scheduler: LatestRequestScheduler<RenderRequest>,
+    config_pending: bool,
     drag: Option<ActiveDrag>,
     context_press: Option<ContextPress>,
     _subscription: Option<InteractiveChangeSubscription>,
@@ -329,7 +336,6 @@ fn lock_3d_renderer(
 
 #[derive(Clone)]
 struct RenderRequest {
-    incarnation: u64,
     /// Layers the slot currently presents, used to skip unchanged uploads.
     ///
     /// `None` means nothing presentable is known to be on screen, so both
@@ -389,24 +395,18 @@ struct RenderJob {
 /// loop after its current render; nothing is joined, so a slow render can never
 /// block the UI thread that dropped the controller.
 struct RenderWorker {
-    sender: mpsc::Sender<RenderJob>,
-    #[cfg(test)]
-    busy: Arc<std::sync::atomic::AtomicBool>,
+    sender: mpsc::SyncSender<RenderJob>,
+    // Only the slot incarnation is queued. Snapshot the plot when work starts.
+    scheduler: LatestRequestScheduler<u64>,
 }
 
 impl RenderWorker {
     fn start(slot: SlotId, weak: Weak<ControllerInner>) -> Result<Self, String> {
-        let (sender, receiver) = mpsc::channel::<RenderJob>();
-        #[cfg(test)]
-        let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        #[cfg(test)]
-        let lane_busy = Arc::clone(&busy);
+        let (sender, receiver) = mpsc::sync_channel::<RenderJob>(1);
         std::thread::Builder::new()
             .name(format!("ruviz-slint-{slot}"))
             .spawn(move || {
                 while let Ok(job) = receiver.recv() {
-                    #[cfg(test)]
-                    lane_busy.store(true, Ordering::SeqCst);
                     #[cfg(test)]
                     if let Some((entered, release)) = job.barrier {
                         entered.wait();
@@ -423,15 +423,12 @@ impl RenderWorker {
                     if let Some(inner) = weak.upgrade() {
                         inner.finish_render(slot, job.id, job.incarnation, result);
                     }
-                    #[cfg(test)]
-                    lane_busy.store(false, Ordering::SeqCst);
                 }
             })
             .map_err(|error| error.to_string())?;
         Ok(Self {
             sender,
-            #[cfg(test)]
-            busy,
+            scheduler: LatestRequestScheduler::default(),
         })
     }
 }
@@ -496,6 +493,7 @@ enum RenderValidity {
     TwoD {
         session: InteractivePlotSession,
         stamp: InteractiveRenderStamp,
+        target: ImageTarget,
     },
     #[cfg(feature = "3d")]
     ThreeD {
@@ -505,9 +503,25 @@ enum RenderValidity {
 }
 
 impl RenderValidity {
+    fn can_present(&self, state: &SlotState) -> bool {
+        match self {
+            Self::TwoD {
+                session,
+                stamp,
+                target,
+            } => {
+                target.size_px == target_size(state.layout, state.options.sizing)
+                    && target.scale_factor == state.layout.scale_factor
+                    && session.can_present_render_stamp(*stamp)
+            }
+            #[cfg(feature = "3d")]
+            Self::ThreeD { .. } => self.is_current(),
+        }
+    }
+
     fn is_current(&self) -> bool {
         match self {
-            Self::TwoD { session, stamp } => session.is_render_stamp_current(*stamp),
+            Self::TwoD { session, stamp, .. } => session.is_render_stamp_current(*stamp),
             #[cfg(feature = "3d")]
             Self::ThreeD { session, stamp } => {
                 lock_3d_session(session).is_ok_and(|session| session.is_render_current(*stamp))
@@ -648,9 +662,9 @@ impl RuvizController {
         let overlay_runtime = frame_runtime.clone();
         let config_runtime = frame_runtime.clone();
         let config_sink: RuntimeConfigSink =
-            Arc::new(move |slot, mode, fit, scale, is_3d, has_frame| {
+            Arc::new(move |slot, mode, fit, scale, is_3d, frame_status| {
                 if let Some(runtime) = config_runtime.upgrade() {
-                    update_runtime_config(&runtime, slot, mode, fit, scale, is_3d, has_frame);
+                    update_runtime_config(&runtime, slot, mode, fit, scale, is_3d, frame_status);
                 }
             });
         let controller = Self::with_parts(
@@ -822,10 +836,7 @@ impl RuvizController {
             } else {
                 None
             };
-            let (scheduler, last_frame) = old.map_or_else(
-                || (LatestRequestScheduler::default(), None),
-                |old| (old.scheduler, old.last_frame),
-            );
+            let last_frame = old.and_then(|old| old.last_frame);
             slots.insert(
                 slot,
                 SlotState {
@@ -833,7 +844,7 @@ impl RuvizController {
                     incarnation,
                     options,
                     layout,
-                    scheduler,
+                    config_pending: false,
                     drag: None,
                     context_press: None,
                     _subscription: Some(subscription),
@@ -922,10 +933,7 @@ impl RuvizController {
                 PlotSlot::TwoD(_) | PlotSlot::ThreeD { .. } => None,
             })
             .unwrap_or_else(|| new_background_renderer(options.prefer_gpu));
-        let (scheduler, last_frame) = slots.remove(&slot).map_or_else(
-            || (LatestRequestScheduler::default(), None),
-            |old| (old.scheduler, old.last_frame),
-        );
+        let last_frame = slots.remove(&slot).and_then(|old| old.last_frame);
         let session = Arc::new(Mutex::new(replacement));
         slots.insert(
             slot,
@@ -938,7 +946,7 @@ impl RuvizController {
                 incarnation,
                 options,
                 layout,
-                scheduler,
+                config_pending: false,
                 drag: None,
                 context_press: None,
                 _subscription: None,
@@ -954,7 +962,18 @@ impl RuvizController {
 
     /// Remove a slot. In-flight frames become non-installable.
     pub fn remove_plot(&self, slot: SlotId) -> bool {
-        let removed = lock_slots(&self.inner.slots).remove(&slot).is_some();
+        let removed = {
+            let mut slots = lock_slots(&self.inner.slots);
+            let removed = slots.remove(&slot).is_some();
+            let mut workers = lock_scalar_recover(&self.inner.render_workers);
+            if workers
+                .get(&slot)
+                .is_some_and(|worker| worker.scheduler.is_idle())
+            {
+                workers.remove(&slot);
+            }
+            removed
+        };
         if removed {
             self.inner.clear_runtime(slot);
         }
@@ -1418,7 +1437,7 @@ impl RuvizController {
     fn installed_layers(&self, slot: SlotId) -> Option<(Arc<RuvizImage>, Option<Arc<RuvizImage>>)> {
         lock_slots(&self.inner.slots)
             .get(&slot)
-            .and_then(|state| state.last_frame.as_ref())
+            .and_then(|state| state.current_frame())
             .map(|frame| {
                 (
                     Arc::clone(frame.base.image()),
@@ -1433,7 +1452,7 @@ impl RuvizController {
     fn save_png_dialog(&self, slot: SlotId) {
         let Some(layers) = self.installed_layers(slot) else {
             self.inner
-                .report_error(slot, "no installed frame is available to save".to_string());
+                .report_error(slot, "no current frame is available to save".to_string());
             return;
         };
         let worker_inner = Arc::clone(&self.inner);
@@ -1462,7 +1481,7 @@ impl RuvizController {
     fn copy_image(&self, slot: SlotId) {
         let Some(layers) = self.installed_layers(slot) else {
             self.inner
-                .report_error(slot, "no installed frame is available to copy".to_string());
+                .report_error(slot, "no current frame is available to copy".to_string());
             return;
         };
         let worker_inner = Arc::clone(&self.inner);
@@ -1912,33 +1931,46 @@ impl ControllerInner {
         let Some(config_sink) = self.runtime_config_sink.clone() else {
             return;
         };
-        let Some((incarnation, interaction, fit, scale, is_3d, has_frame)) =
-            lock_slots(&self.slots).get(&slot).map(|state| {
+        let incarnation = {
+            let mut slots = lock_slots(&self.slots);
+            let Some(state) = slots.get_mut(&slot) else {
+                return;
+            };
+            if state.config_pending {
+                return;
+            }
+            state.config_pending = true;
+            state.incarnation
+        };
+        let weak = Arc::downgrade(self);
+        let task = Box::new(move || {
+            let Some(inner) = weak.upgrade() else { return };
+            // Read the newest values on the UI thread. A burst of data changes
+            // or pointer events needs just one callback per pending slot.
+            let (interaction, fit, scale, is_3d, frame_status) = {
+                let mut slots = lock_slots(&inner.slots);
+                let Some(state) = slots
+                    .get_mut(&slot)
+                    .filter(|state| state.incarnation == incarnation)
+                else {
+                    return;
+                };
+                state.config_pending = false;
                 (
-                    state.incarnation,
                     state.options.interaction,
                     state.options.fit,
                     state.layout.scale_factor,
                     state.plot.is_3d(),
-                    state.last_frame.is_some(),
+                    match state.installed_frame() {
+                        None => FrameStatus::Missing,
+                        Some(frame) if frame.is_current() => FrameStatus::Current,
+                        Some(_) => FrameStatus::Stale,
+                    },
                 )
-            })
-        else {
-            return;
-        };
-        let weak = Arc::downgrade(self);
-        let task = Box::new(move || {
-            let Some(inner) = weak.upgrade() else {
-                return;
             };
-            let current = lock_slots(&inner.slots)
-                .get(&slot)
-                .is_some_and(|state| state.incarnation == incarnation);
-            if current
-                && let Err(message) = catch_callback(|| {
-                    config_sink(slot, interaction, fit, scale, is_3d, has_frame);
-                })
-            {
+            if let Err(message) = catch_callback(|| {
+                config_sink(slot, interaction, fit, scale, is_3d, frame_status);
+            }) {
                 inner.report_error_direct(
                     slot,
                     format!("runtime configuration callback panicked: {message}"),
@@ -1946,6 +1978,12 @@ impl ControllerInner {
             }
         });
         if let Err(error) = self.dispatch(task) {
+            if let Some(state) = lock_slots(&self.slots)
+                .get_mut(&slot)
+                .filter(|state| state.incarnation == incarnation)
+            {
+                state.config_pending = false;
+            }
             self.report_error_direct(
                 slot,
                 format!("could not schedule runtime configuration: {error}"),
@@ -1987,7 +2025,7 @@ impl ControllerInner {
                         ImageFit::Contain,
                         1.0,
                         false,
-                        false,
+                        FrameStatus::Missing,
                     );
                 })
             {
@@ -2011,14 +2049,47 @@ impl ControllerInner {
     }
 
     fn request_render(self: &Arc<Self>, slot: SlotId) {
-        let layered = lock_scalar_recover(&self.overlay_sink).is_some();
         let scheduled = {
-            let mut slots = lock_slots(&self.slots);
-            let Some(state) = slots.get_mut(&slot) else {
+            // Lock order is always slots then workers. The scheduler belongs
+            // to the physical worker, even across remove/re-add.
+            let slots = lock_slots(&self.slots);
+            let Some(state) = slots.get(&slot) else {
+                return;
+            };
+            let mut workers = lock_scalar_recover(&self.render_workers);
+            let worker = match workers.entry(slot) {
+                std::collections::hash_map::Entry::Occupied(entry) => Ok(entry.into_mut()),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    RenderWorker::start(slot, Arc::downgrade(self))
+                        .map(|worker| entry.insert(worker))
+                }
+            };
+            worker.map(|worker| worker.scheduler.request(state.incarnation))
+        };
+        match scheduled {
+            Ok(Some(scheduled)) => self.spawn_render(slot, scheduled),
+            Ok(None) => {}
+            Err(error) => {
+                self.report_error(slot, format!("could not start plot render worker: {error}"))
+            }
+        }
+    }
+
+    fn spawn_render(self: &Arc<Self>, slot: SlotId, scheduled: ScheduledRequest<u64>) {
+        let id = scheduled.id();
+        let incarnation = scheduled.into_request();
+        let layered = lock_scalar_recover(&self.overlay_sink).is_some();
+        let request = {
+            let slots = lock_slots(&self.slots);
+            let Some(state) = slots
+                .get(&slot)
+                .filter(|state| state.incarnation == incarnation)
+            else {
+                drop(slots);
+                self.complete_render(slot, id);
                 return;
             };
             let target = target_size(state.layout, state.options.sizing);
-            let incarnation = state.incarnation;
             // Only layers presented for the live incarnation under the current
             // presentation are still on screen; anything else must be
             // republished so a stale overlay cannot survive.
@@ -2053,30 +2124,19 @@ impl ControllerInner {
                     Err(message) => Err(message.to_string()),
                 },
             };
-            kind.map(|kind| {
-                state.scheduler.request(RenderRequest {
-                    incarnation,
-                    published,
-                    layered,
-                    kind,
-                })
+            kind.map(|kind| RenderRequest {
+                published,
+                layered,
+                kind,
             })
         };
-        match scheduled {
-            Ok(Some(scheduled)) => self.spawn_render(slot, scheduled),
-            Ok(None) => {}
-            Err(error) => self.report_error(slot, error),
-        }
-    }
-
-    /// Hand a scheduled render to the slot's persistent worker.
-    ///
-    /// The worker owns the slot's render lane, so the depth-1 latest-wins
-    /// scheduler stays the only queue and requests never pile up as threads.
-    fn spawn_render(self: &Arc<Self>, slot: SlotId, scheduled: ScheduledRequest<RenderRequest>) {
-        let id = scheduled.id();
-        let request = scheduled.into_request();
-        let incarnation = request.incarnation;
+        let request = match request {
+            Ok(request) => request,
+            Err(error) => {
+                self.finish_render(slot, id, incarnation, Err(WorkerFailure::Error(error)));
+                return;
+            }
+        };
         let job = RenderJob {
             id: id.clone(),
             incarnation,
@@ -2084,42 +2144,26 @@ impl ControllerInner {
             #[cfg(test)]
             barrier: lock_scalar_recover(&self.render_barrier).clone(),
         };
-        if let Err(error) = self.render_worker(slot).and_then(|worker| {
-            worker
-                .send(job)
-                .map_err(|_| "plot render worker stopped".to_string())
-        }) {
+        let sent = lock_scalar_recover(&self.render_workers)
+            .get(&slot)
+            .is_some_and(|worker| worker.sender.try_send(job).is_ok());
+        if !sent {
             self.finish_render(
                 slot,
                 id,
                 incarnation,
-                Err(WorkerFailure::Error(format!(
-                    "could not start plot render worker: {error}"
-                ))),
+                Err(WorkerFailure::Error(
+                    "plot render worker unavailable".to_string(),
+                )),
             );
         }
-    }
-
-    /// The slot's render lane, started on first use and retained afterwards.
-    ///
-    /// Lanes outlive `remove_plot` so a detached in-flight render still owns
-    /// the lane when the same slot identifier is registered again.
-    fn render_worker(self: &Arc<Self>, slot: SlotId) -> Result<mpsc::Sender<RenderJob>, String> {
-        let mut workers = lock_scalar_recover(&self.render_workers);
-        if let Some(worker) = workers.get(&slot) {
-            return Ok(worker.sender.clone());
-        }
-        let worker = RenderWorker::start(slot, Arc::downgrade(self))?;
-        let sender = worker.sender.clone();
-        workers.insert(slot, worker);
-        Ok(sender)
     }
 
     #[cfg(test)]
     fn render_lane_busy(&self, slot: SlotId) -> bool {
         lock_scalar_recover(&self.render_workers)
             .get(&slot)
-            .is_some_and(|worker| worker.busy.load(Ordering::SeqCst))
+            .is_some_and(|worker| !worker.scheduler.is_idle())
     }
 
     fn finish_render(
@@ -2129,166 +2173,146 @@ impl ControllerInner {
         incarnation: u64,
         result: Result<RenderedFrame, WorkerFailure>,
     ) {
-        let (install, next) = {
-            let mut slots = lock_slots(&self.slots);
-            let Some(state) = slots.get_mut(&slot) else {
-                return;
-            };
-            let Some(completion) = state.scheduler.complete(id.clone()) else {
-                return;
-            };
-            (
-                completion.install && state.incarnation == incarnation,
-                completion.next,
-            )
-        };
-
+        // Hold the worker slot through UI installation. Otherwise the next
+        // render can publish new geometry before the UI sees these pixels.
+        let registered = lock_slots(&self.slots)
+            .get(&slot)
+            .is_some_and(|state| state.incarnation == incarnation);
         match result {
-            Ok(rendered) if install && rendered.is_current() => {
+            Ok(rendered) if registered => {
                 let weak = Arc::downgrade(self);
-                let sink = Arc::clone(&self.frame_sink);
-                let overlay_sink = lock_scalar_recover(&self.overlay_sink).clone();
-                let generation = id.generation();
+                let pending = id.clone();
                 let task = Box::new(move || {
-                    let Some(inner) = weak.upgrade() else {
-                        return;
-                    };
-                    let still_current = {
-                        let slots = lock_slots(&inner.slots);
-                        matches!(
-                            slots.get(&slot),
-                            Some(state)
-                                if state.incarnation == incarnation
-                                    && state.scheduler.latest_generation() == generation
-                                    && rendered.is_current()
-                        )
-                    };
-                    if !still_current {
-                        return;
-                    }
-                    let RenderedFrame {
-                        base,
-                        overlay,
-                        base_layer,
-                        overlay_layer,
-                        size_px,
-                        layered,
-                        validity,
-                    } = rendered;
-                    // The worker skipped a layer against the state presented
-                    // when the request was scheduled, which an earlier install
-                    // may have moved on from since. Only the UI thread installs
-                    // layers, so re-check the hint here and copy after all when
-                    // it no longer holds.
-                    let (base_reusable, overlay_reusable) = {
-                        let slots = lock_slots(&inner.slots);
-                        match slots.get(&slot).and_then(|state| state.presented.as_ref()) {
-                            Some(presented)
-                                if presented.incarnation == incarnation
-                                    && presented.layered == layered =>
-                            {
-                                (
-                                    presented.layers.base.same_buffer_as(&base_layer),
-                                    match (&presented.layers.overlay, &overlay_layer) {
-                                        (None, None) => true,
-                                        (Some(shown), Some(next)) => shown.same_buffer_as(next),
-                                        _ => false,
-                                    },
-                                )
-                            }
-                            _ => (false, false),
-                        }
-                    };
-                    let base = match base {
-                        None if !base_reusable => Some(LayerBuffer::from_layer(&base_layer)),
-                        base => base,
-                    };
-                    let overlay = match overlay {
-                        OverlayUpdate::Reuse if layered && !overlay_reusable => {
-                            OverlayUpdate::Replace(
-                                overlay_layer.as_ref().map(LayerBuffer::from_layer),
-                            )
-                        }
-                        overlay => overlay,
-                    };
-                    if let Some(base) = base
-                        && let Err(message) = catch_callback(|| sink(slot, base.into_slint_image()))
-                    {
-                        // What the sinks hold is now unknown, so the next frame
-                        // must republish both layers instead of diffing.
-                        inner.forget_presented(slot);
-                        inner.report_error_direct(
-                            slot,
-                            format!("runtime image callback panicked: {message}"),
-                        );
-                        return;
-                    }
-                    if let OverlayUpdate::Replace(layer) = overlay
-                        && let Some(overlay_sink) = overlay_sink
-                        && let Err(message) = catch_callback(|| {
-                            overlay_sink(slot, layer.map(LayerBuffer::into_slint_image));
-                        })
-                    {
-                        inner.forget_presented(slot);
-                        inner.report_error_direct(
-                            slot,
-                            format!("runtime overlay callback panicked: {message}"),
-                        );
-                        return;
-                    }
-
-                    let presented = PresentedLayers {
-                        incarnation,
-                        layered,
-                        layers: PublishedLayers {
-                            base: base_layer.clone(),
-                            overlay: overlay_layer.clone(),
-                        },
-                    };
-                    let committed = {
-                        let mut slots = lock_slots(&inner.slots);
-                        match slots.get_mut(&slot) {
-                            // Both layers are on screen now, so record them
-                            // whether or not the frame is still committable: a
-                            // rejected frame changed the presentation anyway.
-                            Some(state) => {
-                                state.presented = Some(presented);
-                                if state.incarnation == incarnation
-                                    && state.scheduler.latest_generation() == generation
-                                    && validity.is_current()
-                                {
-                                    state.last_frame = Some(InstalledFrame {
-                                        base: base_layer,
-                                        overlay: overlay_layer,
-                                        size_px,
-                                        generation,
-                                        incarnation,
-                                        validity,
-                                    });
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                            None => false,
-                        }
-                    };
-                    if committed {
-                        inner.sync_runtime(slot);
+                    if let Some(inner) = weak.upgrade() {
+                        inner.install_render(slot, incarnation, pending.generation(), rendered);
+                        inner.complete_render(slot, pending);
                     }
                 });
-                if let Err(error) = self.dispatch(task) {
-                    self.report_error(slot, format!("could not schedule frame install: {error}"));
+                match self.dispatch(task) {
+                    Ok(()) => return,
+                    Err(error) => self
+                        .report_error(slot, format!("could not schedule frame install: {error}")),
                 }
             }
-            Ok(_) => {}
-            Err(WorkerFailure::Superseded) => {}
-            Err(WorkerFailure::Error(message)) if install => self.report_error(slot, message),
-            Err(WorkerFailure::Error(_)) => {}
+            Err(WorkerFailure::Error(message)) if registered => {
+                let latest = lock_scalar_recover(&self.render_workers)
+                    .get(&slot)
+                    .is_some_and(|worker| worker.scheduler.latest_generation() == id.generation());
+                if latest {
+                    self.report_error(slot, message);
+                }
+            }
+            _ => {}
         }
+        self.complete_render(slot, id);
+    }
 
+    fn complete_render(self: &Arc<Self>, slot: SlotId, id: ScheduledRequestId) {
+        let next = {
+            let slots = lock_slots(&self.slots);
+            let mut workers = lock_scalar_recover(&self.render_workers);
+            let Some(worker) = workers.get_mut(&slot) else {
+                return;
+            };
+            let Some(completion) = worker.scheduler.complete(id) else {
+                return;
+            };
+            if !slots.contains_key(&slot) {
+                workers.remove(&slot);
+                return;
+            }
+            completion.next
+        };
         if let Some(next) = next {
             self.spawn_render(slot, next);
+        }
+    }
+
+    fn install_render(
+        self: &Arc<Self>,
+        slot: SlotId,
+        incarnation: u64,
+        generation: u64,
+        rendered: RenderedFrame,
+    ) {
+        let sink = &self.frame_sink;
+        let overlay_sink = lock_scalar_recover(&self.overlay_sink).clone();
+        if rendered.layered != overlay_sink.is_some()
+            || !lock_slots(&self.slots).get(&slot).is_some_and(|state| {
+                state.incarnation == incarnation && rendered.validity.can_present(state)
+            })
+        {
+            return;
+        }
+        let RenderedFrame {
+            base,
+            overlay,
+            base_layer,
+            overlay_layer,
+            size_px,
+            layered,
+            validity,
+        } = rendered;
+        // The scheduler does not start the next worker job until this install
+        // returns. Its layer identities therefore match the previous install.
+        if let Some(base) = base
+            && let Err(message) = catch_callback(|| sink(slot, base.into_slint_image()))
+        {
+            // What the sinks hold is now unknown, so the next frame
+            // must republish both layers instead of diffing.
+            self.forget_presented(slot);
+            self.report_error_direct(slot, format!("runtime image callback panicked: {message}"));
+            return;
+        }
+        if let OverlayUpdate::Replace(layer) = overlay
+            && let Some(overlay_sink) = overlay_sink
+            && let Err(message) = catch_callback(|| {
+                overlay_sink(slot, layer.map(LayerBuffer::into_slint_image));
+            })
+        {
+            self.forget_presented(slot);
+            self.report_error_direct(
+                slot,
+                format!("runtime overlay callback panicked: {message}"),
+            );
+            return;
+        }
+
+        let presented = PresentedLayers {
+            incarnation,
+            layered,
+            layers: PublishedLayers {
+                base: base_layer.clone(),
+                overlay: overlay_layer.clone(),
+            },
+        };
+        let committed = {
+            let mut slots = lock_slots(&self.slots);
+            match slots.get_mut(&slot) {
+                // Both layers are on screen now, so record them
+                // whether or not the frame is still committable: a
+                // rejected frame changed the presentation anyway.
+                Some(state) => {
+                    state.presented = Some(presented);
+                    if state.incarnation == incarnation && validity.can_present(state) {
+                        state.last_frame = Some(InstalledFrame {
+                            base: base_layer,
+                            overlay: overlay_layer,
+                            size_px,
+                            generation,
+                            incarnation,
+                            validity,
+                        });
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => false,
+            }
+        };
+        if committed {
+            self.sync_runtime(slot);
         }
     }
 
@@ -2340,30 +2364,17 @@ impl ControllerInner {
     }
 }
 
-impl RenderedFrame {
-    fn is_current(&self) -> bool {
-        match &self.validity {
-            RenderValidity::TwoD { session, stamp } => session.is_render_stamp_current(*stamp),
-            #[cfg(feature = "3d")]
-            RenderValidity::ThreeD { session, stamp } => {
-                lock_3d_session(session).is_ok_and(|session| session.is_render_current(*stamp))
-            }
-        }
-    }
-}
-
 fn render_request(request: RenderRequest) -> Result<RenderedFrame, WorkerFailure> {
     let RenderRequest {
         published,
         layered,
         kind,
-        ..
     } = request;
     let (base_layer, overlay_layer, validity) = match kind {
         RenderRequestKind::TwoD { session, target } => {
             // Layered: the base is only re-rendered when it actually changed,
             // so an overlay-only redraw costs neither a composite nor a copy.
-            let frame = session.render_layers_stamped(target).map_err(|error| {
+            let frame = session.render_layers_for_display(target).map_err(|error| {
                 if error.is_render_superseded() {
                     WorkerFailure::Superseded
                 } else {
@@ -2374,7 +2385,11 @@ fn render_request(request: RenderRequest) -> Result<RenderedFrame, WorkerFailure
             (
                 frame.base,
                 frame.overlay,
-                RenderValidity::TwoD { session, stamp },
+                RenderValidity::TwoD {
+                    session,
+                    stamp,
+                    target,
+                },
             )
         }
         #[cfg(feature = "3d")]
@@ -2546,12 +2561,18 @@ enum PointerAction {
 }
 
 impl SlotState {
+    fn installed_frame(&self) -> Option<&InstalledFrame> {
+        self.last_frame
+            .as_ref()
+            .filter(|frame| frame.incarnation == self.incarnation)
+    }
+
+    fn current_frame(&self) -> Option<&InstalledFrame> {
+        self.installed_frame().filter(|frame| frame.is_current())
+    }
+
     fn interaction_enabled(&self) -> bool {
-        self.options.interaction == InteractionMode::Interactive
-            && self
-                .last_frame
-                .as_ref()
-                .is_some_and(|frame| frame.incarnation == self.incarnation && frame.is_current())
+        self.options.interaction == InteractionMode::Interactive && self.current_frame().is_some()
     }
 
     fn pointer_input_enabled(&self, kind: PointerKind) -> bool {
@@ -2571,9 +2592,8 @@ impl SlotState {
             && mapped.is_none()
             && self.drag.is_none()
             && self
-                .last_frame
-                .as_ref()
-                .is_some_and(|frame| frame.incarnation == self.incarnation && !frame.is_current())
+                .installed_frame()
+                .is_some_and(|frame| !frame.is_current())
     }
 
     fn image_size(&self) -> (u32, u32) {
@@ -2744,12 +2764,13 @@ fn update_runtime_config(
     fit: ImageFit,
     scale_factor: f32,
     is_3d: bool,
-    has_frame: bool,
+    frame_status: FrameStatus,
 ) {
     update_runtime_row(runtime, slot, |row| {
         row.interactive = interaction == InteractionMode::Interactive;
         row.is_3d = is_3d;
-        row.has_frame = has_frame;
+        row.has_frame = frame_status != FrameStatus::Missing;
+        row.can_export = frame_status == FrameStatus::Current;
         row.image_fit = match fit {
             ImageFit::Contain => RuvizImageFit::Contain,
             ImageFit::Cover => RuvizImageFit::Cover,
@@ -2899,10 +2920,6 @@ mod tests {
         let component = include_str!("../ui/ruviz.slint");
         for required in [
             "ContextMenuArea",
-            "Reset View",
-            "Fit to Content",
-            "Save PNG",
-            "Copy Image",
             "toggle-interaction",
             "3D View",
             "view-isometric",
@@ -2911,6 +2928,21 @@ mod tests {
             assert!(
                 component.contains(required),
                 "packaged context menu must contain {required}"
+            );
+        }
+        for (title, flag) in [
+            ("Reset View", "has-frame"),
+            ("Fit to Content", "has-frame"),
+            ("Save PNG…", "can-export"),
+            ("Copy Image", "can-export"),
+        ] {
+            let item = component
+                .split("MenuItem {")
+                .find(|item| item.contains(title))
+                .unwrap();
+            assert!(
+                item.contains(&format!("enabled: root.{flag};")),
+                "{title} must use {flag}"
             );
         }
         assert!(
@@ -3383,7 +3415,7 @@ mod tests {
                 ..SlotOptions::default()
             },
             layout,
-            scheduler: LatestRequestScheduler::default(),
+            config_pending: false,
             drag: None,
             context_press: None,
             _subscription: None,
@@ -3482,6 +3514,84 @@ mod tests {
                 .is_some_and(|generation| generation > initial_generation)
                 && frames.load(Ordering::SeqCst) > initial_frames
         });
+    }
+
+    #[test]
+    fn live_snapshots_reach_the_ui_before_the_source_stops_changing() {
+        let (send, receive) = mpsc::channel();
+        let (status, observed) = mpsc::channel();
+        let controller = RuvizController::with_parts(
+            |_, _| {},
+            move |task| send.send(task).map_err(|error| error.to_string()),
+            Some(Arc::new(move |_, _, _, _, _, frame| {
+                status.send(frame).unwrap()
+            })),
+            1.0,
+        );
+        let next_task = || receive.recv_timeout(Duration::from_secs(30)).unwrap();
+        let menu_status = || {
+            let update = next_task();
+            update();
+            observed.try_recv().unwrap()
+        };
+        let y = ruviz::data::Observable::new(vec![0.0, 0.5, 1.0]);
+        controller.set_plot(
+            7,
+            ruviz::prelude::Plot::new().line_source(vec![0.0, 1.0, 2.0], y.clone()),
+            SlotOptions::default(),
+        );
+        assert_eq!(menu_status(), FrameStatus::Missing);
+        let mut generation = 0;
+        for step in 1..=4 {
+            let install = next_task();
+            // A faster producer advances before every UI installation.
+            y.set(vec![0.0, 0.1 * f64::from(step), 1.0]);
+            install();
+            let installed = controller.installed_generation(7).unwrap();
+            assert!(installed > generation);
+            generation = installed;
+            assert!(controller.installed_layers(7).is_none());
+            assert!(!lock_slots(&controller.inner.slots)[&7].interaction_enabled());
+            // The pending menu update sees the installed snapshot. Reset and
+            // Fit stay available while export waits for the source to settle.
+            assert_eq!(menu_status(), FrameStatus::Stale);
+        }
+        let install = next_task();
+        install();
+        assert!(controller.installed_generation(7).unwrap() > generation);
+        assert_eq!(menu_status(), FrameStatus::Current);
+        assert!(controller.installed_layers(7).is_some());
+        assert!(lock_slots(&controller.inner.slots)[&7].interaction_enabled());
+        assert!(!controller.inner.render_lane_busy(7));
+    }
+
+    #[test]
+    fn pending_runtime_configuration_coalesces_and_reads_the_latest_layout() {
+        let (send, receive) = mpsc::channel();
+        let (scales, observed) = mpsc::channel();
+        let controller = RuvizController::with_parts(
+            |_, _| {},
+            move |task| send.send(task).map_err(|error| error.to_string()),
+            Some(Arc::new(move |_, _, _, scale, _, _| {
+                scales.send(scale).unwrap()
+            })),
+            1.0,
+        );
+        controller.set_plot(
+            4,
+            ruviz::prelude::Plot::new().line(&[0.0, 1.0], &[0.0, 1.0]),
+            SlotOptions::default(),
+        );
+        for i in 1..=20 {
+            controller.resize(4, 200.0, 150.0, 1.0 + i as f32 / 20.0);
+        }
+        // One config and at most one frame can wait for the event loop.
+        let pending = receive.try_iter().collect::<Vec<_>>();
+        assert!(pending.len() <= 2);
+        for task in pending {
+            task();
+        }
+        assert_eq!(observed.try_iter().collect::<Vec<_>>(), [2.0]);
     }
 
     #[test]
@@ -3708,6 +3818,23 @@ mod tests {
     }
 
     #[test]
+    fn removed_slots_retire_workers_after_the_last_render() {
+        let (controller, _) = test_controller();
+        for slot in 0..12 {
+            controller.set_plot(
+                slot,
+                ruviz::prelude::Plot::new().line(&[0.0, 1.0], &[0.0, 1.0]),
+                SlotOptions::default(),
+            );
+            if slot % 2 == 0 {
+                wait_for(|| !controller.inner.render_lane_busy(slot));
+            }
+            assert!(controller.remove_plot(slot));
+            wait_for(|| lock_scalar_recover(&controller.inner.render_workers).is_empty());
+        }
+    }
+
+    #[test]
     fn remove_and_readd_is_safe_from_slot_aba_completion() {
         let (controller, _) = test_controller();
         let entered = Arc::new(std::sync::Barrier::new(2));
@@ -3736,6 +3863,20 @@ mod tests {
             .lock()
             .expect("Slint render barrier lock poisoned") = None;
         assert!(controller.remove_plot(12));
+        for _ in 0..16 {
+            controller.set_plot(
+                12,
+                ruviz::prelude::Plot::new().line(&[0.0, 1.0], &[3.0, 4.0]),
+                SlotOptions::default(),
+            );
+            assert!(controller.remove_plot(12));
+        }
+        assert!(
+            lock_scalar_recover(&controller.inner.render_workers)[&12]
+                .scheduler
+                .dropped_requests()
+                >= 15
+        );
         controller.set_plot(
             12,
             ruviz::prelude::Plot::new().scatter(&[0.0, 1.0], &[4.0, 3.0]),
@@ -4090,7 +4231,8 @@ mod tests {
             SlotOptions::default(),
         );
         controller.resize(14, 200.0, 120.0, 1.0);
-        wait_for(|| controller.installed_size(14) == Some((200, 120)));
+        wait_for_settled_frame_after(&controller, 14, 0);
+        assert_eq!(controller.installed_size(14), Some((200, 120)));
         let entered = Arc::new(std::sync::Barrier::new(2));
         let release = Arc::new(std::sync::Barrier::new(2));
         *controller
@@ -4099,11 +4241,11 @@ mod tests {
             .lock()
             .expect("Slint render barrier lock poisoned") =
             Some((Arc::clone(&entered), Arc::clone(&release)));
-        controller.wheel(14, -20.0, LogicalPoint::new(100.0, 60.0));
+        assert!(controller.wheel(14, -20.0, LogicalPoint::new(100.0, 60.0)));
         entered.wait();
         let session = two_d_session(controller.inner.plot_handle(14).unwrap());
         let after_first = session.view_bounds_snapshot().visible_bounds;
-        controller.wheel(14, -20.0, LogicalPoint::new(100.0, 60.0));
+        assert!(!controller.wheel(14, -20.0, LogicalPoint::new(100.0, 60.0)));
         assert_eq!(session.view_bounds_snapshot().visible_bounds, after_first);
         *controller
             .inner
@@ -4127,7 +4269,8 @@ mod tests {
             SlotOptions::default(),
         );
         controller.resize(30, 200.0, 120.0, 1.0);
-        wait_for(|| controller.installed_size(30) == Some((200, 120)));
+        wait_for_settled_frame_after(&controller, 30, 0);
+        assert_eq!(controller.installed_size(30), Some((200, 120)));
         let entered = Arc::new(std::sync::Barrier::new(2));
         let release = Arc::new(std::sync::Barrier::new(2));
         *controller
@@ -4248,7 +4391,8 @@ mod tests {
             SlotOptions::default(),
         );
         controller.resize(16, 200.0, 120.0, 1.0);
-        wait_for(|| controller.installed_size(16) == Some((200, 120)));
+        wait_for_settled_frame_after(&controller, 16, 0);
+        assert_eq!(controller.installed_size(16), Some((200, 120)));
         let entered = Arc::new(std::sync::Barrier::new(2));
         let release = Arc::new(std::sync::Barrier::new(2));
         *controller
@@ -4541,6 +4685,8 @@ mod tests {
     }
 
     /// Wait until a newer frame is installed and the slot's render lane is idle.
+    /// A resize can queue another render at the same size. Before arming an
+    /// input barrier, let that job finish so it cannot present the new input.
     fn wait_for_settled_frame_after(controller: &RuvizController, slot: SlotId, generation: u64) {
         wait_for(|| {
             controller

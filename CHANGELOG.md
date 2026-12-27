@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Browser PNG and SVG exports now reflect live data changes and can run
+  concurrently. Worker sessions refresh edited observables without resetting
+  the viewport. Cancelling a gesture ends dragging and brushing.
+- Streaming appends preserve transparency and draw order. The renderer reuses
+  completed data blocks and redraws the full plot when layering requires it.
+- GIF recordings honor the requested frame rate to centisecond precision.
+  Progress reporting and automatic axis limits now take effect during recording.
+- Pooled buffers release their accounting on growth, drop and ownership
+  transfer. Two-dimensional KDE uses only complete, finite coordinate pairs.
+- Native adapters keep showing new frames during continuous updates. Slint
+  retires idle workers when plots are removed.
+
+### Changed
+
+- Notebook plots respect physical figure dimensions and offer keyboard access
+  to resizing, export and reset. The wheel contains a single embedded 2D widget.
+- Heatmap construction uses one owned grid. GIF encoding avoids allocating
+  a temporary vector for each pixel.
+- Use `try_kde_2d` or `try_compute_kde_2d_plot` to reject unequal input lengths.
+  `PooledBuffer::as_mut_ptr` now requires a mutable borrow.
+- Updated Rust, Python and web dependencies, including Slint 1.18, Bun 1.5,
+  Vite 8 and TypeScript 6.
+
+## [0.16.0] - 2026-12-15
+
 ### Added
 
 - `Plot::legend_style` and `legend_spacing`, also available on `PlotBuilder`,

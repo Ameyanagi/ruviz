@@ -85,7 +85,7 @@ pub fn get_total_memory() -> Result<u64, PlottingError> {
     unsafe {
         let mut mem_size: u64 = 0;
         let mut size = mem::size_of::<u64>();
-        let mut mib = [CTL_HW, HW_MEMSIZE];
+        let mib = [CTL_HW, HW_MEMSIZE];
 
         let result = sysctl(
             mib.as_ptr(),
@@ -187,7 +187,7 @@ pub fn get_swap_usage() -> Result<SwapUsage, PlottingError> {
     unsafe {
         let mut swap_usage: VMSwapUsage = mem::zeroed();
         let mut size = mem::size_of::<VMSwapUsage>();
-        let mut mib = [CTL_VM, VM_SWAPUSAGE];
+        let mib = [CTL_VM, VM_SWAPUSAGE];
 
         let result = sysctl(
             mib.as_ptr(),
