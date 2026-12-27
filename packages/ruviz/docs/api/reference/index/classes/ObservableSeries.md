@@ -6,7 +6,7 @@
 
 # Class: ObservableSeries
 
-Defined in: [index.ts:850](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L850)
+Defined in: [index.ts:887](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L887)
 
 Mutable numeric data source for reactive plot updates.
 
@@ -16,7 +16,7 @@ Mutable numeric data source for reactive plot updates.
 
 > **new ObservableSeries**(`values`): `ObservableSeries`
 
-Defined in: [index.ts:854](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L854)
+Defined in: [index.ts:898](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L898)
 
 #### Parameters
 
@@ -36,7 +36,7 @@ Defined in: [index.ts:854](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > **get** **length**(): `number`
 
-Defined in: [index.ts:859](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L859)
+Defined in: [index.ts:903](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L903)
 
 ##### Returns
 
@@ -48,7 +48,7 @@ Defined in: [index.ts:859](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > **\_toRawObservable**(`module?`): `Promise`\<`ObservableVecF64`\>
 
-Defined in: [index.ts:889](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L889)
+Defined in: [index.ts:932](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L932)
 
 #### Parameters
 
@@ -66,7 +66,7 @@ Defined in: [index.ts:889](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > **replace**(`values`): `void`
 
-Defined in: [index.ts:863](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L863)
+Defined in: [index.ts:907](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L907)
 
 #### Parameters
 
@@ -84,7 +84,7 @@ Defined in: [index.ts:863](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > **setAt**(`index`, `value`): `void`
 
-Defined in: [index.ts:872](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L872)
+Defined in: [index.ts:914](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L914)
 
 #### Parameters
 
@@ -106,7 +106,7 @@ Defined in: [index.ts:872](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > **snapshotValues**(): `number`[]
 
-Defined in: [index.ts:885](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L885)
+Defined in: [index.ts:928](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L928)
 
 #### Returns
 
@@ -118,7 +118,7 @@ Defined in: [index.ts:885](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > **values**(): `Float64Array`
 
-Defined in: [index.ts:881](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L881)
+Defined in: [index.ts:924](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L924)
 
 #### Returns
 

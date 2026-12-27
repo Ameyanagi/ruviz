@@ -8,7 +8,7 @@
 
 > **createPlot**(): [`PlotBuilder`](../classes/PlotBuilder.md)
 
-Defined in: [index.ts:2733](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2733)
+Defined in: [index.ts:2876](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2876)
 
 Create a new fluent plot builder.
 

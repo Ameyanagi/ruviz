@@ -8,7 +8,7 @@
 
 > **createObservable**(`values`): [`ObservableSeries`](../classes/ObservableSeries.md)
 
-Defined in: [index.ts:2743](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2743)
+Defined in: [index.ts:2886](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2886)
 
 Create a mutable observable numeric series.
 

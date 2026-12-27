@@ -8,7 +8,7 @@
 
 > **registerFont**(`bytes`): `Promise`\<`void`\>
 
-Defined in: [index.ts:2753](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2753)
+Defined in: [index.ts:2896](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2896)
 
 Register custom font bytes for browser-hosted text rendering.
 

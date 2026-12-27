@@ -6,7 +6,7 @@
 
 # Class: PlotBuilder
 
-Defined in: [index.ts:1007](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1007)
+Defined in: [index.ts:1050](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1050)
 
 Fluent plot builder for static export and interactive canvas mounting.
 
@@ -16,7 +16,7 @@ Fluent plot builder for static export and interactive canvas mounting.
 
 > **new PlotBuilder**(`state?`): `PlotBuilder`
 
-Defined in: [index.ts:1024](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1024)
+Defined in: [index.ts:1068](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1068)
 
 #### Parameters
 
@@ -34,7 +34,7 @@ Defined in: [index.ts:1024](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **\_revision**(): `number`
 
-Defined in: [index.ts:1953](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1953)
+Defined in: [index.ts:2023](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2023)
 
 #### Returns
 
@@ -46,7 +46,7 @@ Defined in: [index.ts:1953](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **\_toRawPlot**(`module?`): `Promise`\<`JsPlot`\>
 
-Defined in: [index.ts:1918](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1918)
+Defined in: [index.ts:1962](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1962)
 
 #### Parameters
 
@@ -64,7 +64,7 @@ Defined in: [index.ts:1918](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **addLine**(`input`): `this`
 
-Defined in: [index.ts:1640](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1640)
+Defined in: [index.ts:1684](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1684)
 
 #### Parameters
 
@@ -82,7 +82,7 @@ Defined in: [index.ts:1640](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **addScatter**(`input`): `this`
 
-Defined in: [index.ts:1648](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1648)
+Defined in: [index.ts:1692](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1692)
 
 #### Parameters
 
@@ -100,7 +100,7 @@ Defined in: [index.ts:1648](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **annotateText**(`x`, `y`, `text`, `style?`): `this`
 
-Defined in: [index.ts:1543](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1543)
+Defined in: [index.ts:1587](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1587)
 
 Adds a text annotation at data coordinates — a reference-line label, a
 peak marker. The default is 10pt black, so pass a `color` when the plot
@@ -134,7 +134,7 @@ uses a dark theme.
 
 > **bar**(`input`): `this`
 
-Defined in: [index.ts:1652](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1652)
+Defined in: [index.ts:1696](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1696)
 
 #### Parameters
 
@@ -152,7 +152,7 @@ Defined in: [index.ts:1652](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **boxplot**(`input`, `style?`): `this`
 
-Defined in: [index.ts:1679](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1679)
+Defined in: [index.ts:1723](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1723)
 
 #### Parameters
 
@@ -174,7 +174,7 @@ Defined in: [index.ts:1679](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **clone**(): `PlotBuilder`
 
-Defined in: [index.ts:1828](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1828)
+Defined in: [index.ts:1872](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1872)
 
 #### Returns
 
@@ -186,7 +186,7 @@ Defined in: [index.ts:1828](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **contour**(`input`): `this`
 
-Defined in: [index.ts:1756](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1756)
+Defined in: [index.ts:1800](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1800)
 
 #### Parameters
 
@@ -204,7 +204,7 @@ Defined in: [index.ts:1756](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **dispose**(): `void`
 
-Defined in: [index.ts:1832](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1832)
+Defined in: [index.ts:1876](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1876)
 
 #### Returns
 
@@ -216,7 +216,7 @@ Defined in: [index.ts:1832](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **dpi**(`dpi`): `this`
 
-Defined in: [index.ts:1339](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1339)
+Defined in: [index.ts:1383](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1383)
 
 Sets the output DPI, scaling the pixels exported from the figure size.
 
@@ -236,7 +236,7 @@ Sets the output DPI, scaling the pixels exported from the figure size.
 
 > **ecdf**(`input`, `style?`): `this`
 
-Defined in: [index.ts:1746](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1746)
+Defined in: [index.ts:1790](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1790)
 
 #### Parameters
 
@@ -258,7 +258,7 @@ Defined in: [index.ts:1746](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **errorBars**(`input`): `this`
 
-Defined in: [index.ts:1693](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1693)
+Defined in: [index.ts:1737](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1737)
 
 #### Parameters
 
@@ -276,7 +276,7 @@ Defined in: [index.ts:1693](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **errorBarsXY**(`input`): `this`
 
-Defined in: [index.ts:1711](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1711)
+Defined in: [index.ts:1755](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1755)
 
 #### Parameters
 
@@ -294,7 +294,7 @@ Defined in: [index.ts:1711](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **figure**(`options`): `this`
 
-Defined in: [index.ts:1201](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1201)
+Defined in: [index.ts:1245](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1245)
 
 Applies figure-level presentation settings in one call.
 
@@ -325,7 +325,7 @@ plot.figure({ size: [3.25, 2.5], dpi: 300, fontSize: 9, fontFamily: "serif" });
 
 > **grid**(`enabled?`): `this`
 
-Defined in: [index.ts:1415](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1415)
+Defined in: [index.ts:1459](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1459)
 
 #### Parameters
 
@@ -343,7 +343,7 @@ Defined in: [index.ts:1415](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **heatmap**(`input`): `this`
 
-Defined in: [index.ts:1686](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1686)
+Defined in: [index.ts:1730](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1730)
 
 #### Parameters
 
@@ -361,7 +361,7 @@ readonly [`NumericArray`](../../shared/type-aliases/NumericArray.md)[]
 
 > **histogram**(`input`, `style?`): `this`
 
-Defined in: [index.ts:1668](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1668)
+Defined in: [index.ts:1712](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1712)
 
 #### Parameters
 
@@ -383,7 +383,7 @@ Defined in: [index.ts:1668](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **hline**(`y`, `style?`): `this`
 
-Defined in: [index.ts:1528](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1528)
+Defined in: [index.ts:1572](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1572)
 
 Adds a horizontal reference line spanning the plot width at data
 y-coordinate `y`. Without a style it renders as the core default, a 1pt
@@ -409,7 +409,7 @@ dashed gray.
 
 > **invertX**(): `this`
 
-Defined in: [index.ts:1446](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1446)
+Defined in: [index.ts:1490](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1490)
 
 Flip the x axis after its range resolves, so it runs high-to-low.
 
@@ -423,7 +423,7 @@ Flip the x axis after its range resolves, so it runs high-to-low.
 
 > **invertY**(): `this`
 
-Defined in: [index.ts:1458](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1458)
+Defined in: [index.ts:1502](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1502)
 
 Flip the y axis after its range resolves.
 
@@ -440,7 +440,7 @@ top, so ranked bars read in the order they were given.
 
 > **kde**(`input`, `style?`): `this`
 
-Defined in: [index.ts:1736](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1736)
+Defined in: [index.ts:1780](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1780)
 
 #### Parameters
 
@@ -462,13 +462,13 @@ Defined in: [index.ts:1736](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **legend**(`position?`): `this`
 
-Defined in: [index.ts:1404](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1404)
+Defined in: [index.ts:1448](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1448)
 
 #### Parameters
 
 ##### position?
 
-`"best"` \| `"upper_right"` \| `"upper_left"` \| `"lower_left"` \| `"lower_right"` \| `"right"` \| `"center_left"` \| `"center_right"` \| `"lower_center"` \| `"upper_center"` \| `"center"` \| `"outside_right"` \| `"outside_left"` \| `"outside_upper"` \| `"outside_lower"`
+`"best"` \| `"upper_right"` \| `"upper_left"` \| `"lower_left"` \| `"lower_right"` \| `"right"` \| `"center_left"` \| `"center_right"` \| `"lower_center"` \| `"upper_center"` \| `"center"` \| `"outside_right"` \| `"outside_left"` \| `"outside_upper"` \| `"outside_lower"` = `"best"`
 
 #### Returns
 
@@ -480,7 +480,7 @@ Defined in: [index.ts:1404](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **line**(`input`): `this`
 
-Defined in: [index.ts:1636](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1636)
+Defined in: [index.ts:1680](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1680)
 
 #### Parameters
 
@@ -498,7 +498,7 @@ Defined in: [index.ts:1636](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **mount**(`canvas`, `options?`): `Promise`\<[`CanvasSession`](CanvasSession.md)\>
 
-Defined in: [index.ts:1901](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1901)
+Defined in: [index.ts:1937](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1937)
 
 #### Parameters
 
@@ -520,7 +520,7 @@ Defined in: [index.ts:1901](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **mountWorker**(`canvas`, `options?`): `Promise`\<[`WorkerSession`](WorkerSession.md)\>
 
-Defined in: [index.ts:1908](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1908)
+Defined in: [index.ts:1948](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1948)
 
 #### Parameters
 
@@ -542,7 +542,7 @@ Defined in: [index.ts:1908](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **pie**(`values`, `labelsInput?`): `this`
 
-Defined in: [index.ts:1768](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1768)
+Defined in: [index.ts:1812](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1812)
 
 #### Parameters
 
@@ -564,7 +564,7 @@ readonly `string`[] \| `ArrayLike`\<`string`\>
 
 > **polarLine**(`input`): `this`
 
-Defined in: [index.ts:1812](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1812)
+Defined in: [index.ts:1856](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1856)
 
 #### Parameters
 
@@ -582,7 +582,7 @@ Defined in: [index.ts:1812](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **radar**(`input`): `this`
 
-Defined in: [index.ts:1779](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1779)
+Defined in: [index.ts:1823](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1823)
 
 #### Parameters
 
@@ -600,7 +600,7 @@ Defined in: [index.ts:1779](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **renderPng**(): `Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
 
-Defined in: [index.ts:1851](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1851)
+Defined in: [index.ts:1894](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1894)
 
 #### Returns
 
@@ -612,7 +612,7 @@ Defined in: [index.ts:1851](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **renderSvg**(): `Promise`\<`string`\>
 
-Defined in: [index.ts:1869](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1869)
+Defined in: [index.ts:1909](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1909)
 
 #### Returns
 
@@ -624,7 +624,7 @@ Defined in: [index.ts:1869](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **save**(`options?`): `Promise`\<`void`\>
 
-Defined in: [index.ts:1887](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1887)
+Defined in: [index.ts:1923](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1923)
 
 #### Parameters
 
@@ -642,7 +642,7 @@ Defined in: [index.ts:1887](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **scatter**(`input`): `this`
 
-Defined in: [index.ts:1644](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1644)
+Defined in: [index.ts:1688](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1688)
 
 #### Parameters
 
@@ -660,7 +660,7 @@ Defined in: [index.ts:1644](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setDpi**(`dpi`): `this`
 
-Defined in: [index.ts:1343](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1343)
+Defined in: [index.ts:1387](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1387)
 
 #### Parameters
 
@@ -678,7 +678,7 @@ Defined in: [index.ts:1343](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setGrid**(`enabled?`): `this`
 
-Defined in: [index.ts:1419](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1419)
+Defined in: [index.ts:1463](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1463)
 
 #### Parameters
 
@@ -696,13 +696,13 @@ Defined in: [index.ts:1419](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setLegend**(`position?`): `this`
 
-Defined in: [index.ts:1408](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1408)
+Defined in: [index.ts:1452](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1452)
 
 #### Parameters
 
 ##### position?
 
-`"best"` \| `"upper_right"` \| `"upper_left"` \| `"lower_left"` \| `"lower_right"` \| `"right"` \| `"center_left"` \| `"center_right"` \| `"lower_center"` \| `"upper_center"` \| `"center"` \| `"outside_right"` \| `"outside_left"` \| `"outside_upper"` \| `"outside_lower"`
+`"best"` \| `"upper_right"` \| `"upper_left"` \| `"lower_left"` \| `"lower_right"` \| `"right"` \| `"center_left"` \| `"center_right"` \| `"lower_center"` \| `"upper_center"` \| `"center"` \| `"outside_right"` \| `"outside_left"` \| `"outside_upper"` \| `"outside_lower"` = `"best"`
 
 #### Returns
 
@@ -714,7 +714,7 @@ Defined in: [index.ts:1408](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setSizePx**(`width`, `height`): `this`
 
-Defined in: [index.ts:1181](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1181)
+Defined in: [index.ts:1225](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1225)
 
 #### Parameters
 
@@ -736,7 +736,7 @@ Defined in: [index.ts:1181](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setTheme**(`theme`): `this`
 
-Defined in: [index.ts:1357](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1357)
+Defined in: [index.ts:1401](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1401)
 
 #### Parameters
 
@@ -754,7 +754,7 @@ Defined in: [index.ts:1357](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setTicks**(`enabled`): `this`
 
-Defined in: [index.ts:1368](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1368)
+Defined in: [index.ts:1412](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1412)
 
 #### Parameters
 
@@ -772,7 +772,7 @@ Defined in: [index.ts:1368](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setTitle**(`title`): `this`
 
-Defined in: [index.ts:1378](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1378)
+Defined in: [index.ts:1422](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1422)
 
 #### Parameters
 
@@ -790,7 +790,7 @@ Defined in: [index.ts:1378](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setXLabel**(`label`): `this`
 
-Defined in: [index.ts:1388](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1388)
+Defined in: [index.ts:1432](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1432)
 
 #### Parameters
 
@@ -808,7 +808,7 @@ Defined in: [index.ts:1388](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setXLim**(`minimum`, `maximum`): `this`
 
-Defined in: [index.ts:1429](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1429)
+Defined in: [index.ts:1473](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1473)
 
 #### Parameters
 
@@ -830,7 +830,7 @@ Defined in: [index.ts:1429](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setXScale**(`scale`, `linthresh?`): `this`
 
-Defined in: [index.ts:1468](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1468)
+Defined in: [index.ts:1512](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1512)
 
 #### Parameters
 
@@ -852,7 +852,7 @@ Defined in: [index.ts:1468](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setYLabel**(`label`): `this`
 
-Defined in: [index.ts:1398](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1398)
+Defined in: [index.ts:1442](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1442)
 
 #### Parameters
 
@@ -870,7 +870,7 @@ Defined in: [index.ts:1398](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setYLim**(`minimum`, `maximum`): `this`
 
-Defined in: [index.ts:1439](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1439)
+Defined in: [index.ts:1483](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1483)
 
 #### Parameters
 
@@ -892,7 +892,7 @@ Defined in: [index.ts:1439](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setYScale**(`scale`, `linthresh?`): `this`
 
-Defined in: [index.ts:1478](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1478)
+Defined in: [index.ts:1522](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1522)
 
 #### Parameters
 
@@ -914,7 +914,7 @@ Defined in: [index.ts:1478](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **sizePx**(`width`, `height`): `this`
 
-Defined in: [index.ts:1177](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1177)
+Defined in: [index.ts:1221](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1221)
 
 #### Parameters
 
@@ -936,7 +936,7 @@ Defined in: [index.ts:1177](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **theme**(`theme`): `this`
 
-Defined in: [index.ts:1353](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1353)
+Defined in: [index.ts:1397](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1397)
 
 #### Parameters
 
@@ -954,7 +954,7 @@ Defined in: [index.ts:1353](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **ticks**(`enabled`): `this`
 
-Defined in: [index.ts:1364](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1364)
+Defined in: [index.ts:1408](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1408)
 
 #### Parameters
 
@@ -972,7 +972,7 @@ Defined in: [index.ts:1364](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **title**(`title`): `this`
 
-Defined in: [index.ts:1374](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1374)
+Defined in: [index.ts:1418](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1418)
 
 #### Parameters
 
@@ -990,7 +990,7 @@ Defined in: [index.ts:1374](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **toSnapshot**(): [`PlotSnapshot`](../../shared/interfaces/PlotSnapshot.md)
 
-Defined in: [index.ts:1841](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1841)
+Defined in: [index.ts:1884](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1884)
 
 #### Returns
 
@@ -1002,7 +1002,7 @@ Defined in: [index.ts:1841](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **violin**(`input`, `style?`): `this`
 
-Defined in: [index.ts:1802](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1802)
+Defined in: [index.ts:1846](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1846)
 
 #### Parameters
 
@@ -1024,7 +1024,7 @@ Defined in: [index.ts:1802](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **vline**(`x`, `style?`): `this`
 
-Defined in: [index.ts:1513](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1513)
+Defined in: [index.ts:1557](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1557)
 
 Adds a vertical reference line spanning the plot height at data
 x-coordinate `x` — an absorption edge, a threshold, a boundary. Without a
@@ -1050,7 +1050,7 @@ style it renders as the core default, a 1pt dashed gray.
 
 > **xlabel**(`label`): `this`
 
-Defined in: [index.ts:1384](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1384)
+Defined in: [index.ts:1428](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1428)
 
 #### Parameters
 
@@ -1068,7 +1068,7 @@ Defined in: [index.ts:1384](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **xlim**(`minimum`, `maximum`): `this`
 
-Defined in: [index.ts:1425](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1425)
+Defined in: [index.ts:1469](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1469)
 
 #### Parameters
 
@@ -1090,7 +1090,7 @@ Defined in: [index.ts:1425](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **xscale**(`scale`, `linthresh?`): `this`
 
-Defined in: [index.ts:1464](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1464)
+Defined in: [index.ts:1508](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1508)
 
 #### Parameters
 
@@ -1112,7 +1112,7 @@ Defined in: [index.ts:1464](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **ylabel**(`label`): `this`
 
-Defined in: [index.ts:1394](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1394)
+Defined in: [index.ts:1438](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1438)
 
 #### Parameters
 
@@ -1130,7 +1130,7 @@ Defined in: [index.ts:1394](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **ylim**(`minimum`, `maximum`): `this`
 
-Defined in: [index.ts:1435](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1435)
+Defined in: [index.ts:1479](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1479)
 
 #### Parameters
 
@@ -1152,7 +1152,7 @@ Defined in: [index.ts:1435](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **yscale**(`scale`, `linthresh?`): `this`
 
-Defined in: [index.ts:1474](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1474)
+Defined in: [index.ts:1518](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1518)
 
 #### Parameters
 
@@ -1174,7 +1174,7 @@ Defined in: [index.ts:1474](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > `static` **fromSnapshot**(`snapshot`): `PlotBuilder`
 
-Defined in: [index.ts:1037](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1037)
+Defined in: [index.ts:1081](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L1081)
 
 #### Parameters
 

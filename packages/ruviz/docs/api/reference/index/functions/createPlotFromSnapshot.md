@@ -8,7 +8,7 @@
 
 > **createPlotFromSnapshot**(`snapshot`): [`PlotBuilder`](../classes/PlotBuilder.md)
 
-Defined in: [index.ts:2738](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2738)
+Defined in: [index.ts:2881](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2881)
 
 Rehydrate a plot builder from a serialized snapshot.
 

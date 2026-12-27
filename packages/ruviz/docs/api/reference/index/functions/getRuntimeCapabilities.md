@@ -8,7 +8,7 @@
 
 > **getRuntimeCapabilities**(): `Promise`\<[`RuntimeCapabilities`](../../shared/interfaces/RuntimeCapabilities.md)\>
 
-Defined in: [index.ts:2759](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2759)
+Defined in: [index.ts:2902](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2902)
 
 Inspect browser runtime capabilities used by the interactive renderer.
 

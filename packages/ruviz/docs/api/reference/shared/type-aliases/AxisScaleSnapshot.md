@@ -6,7 +6,7 @@
 
 # Type Alias: AxisScaleSnapshot
 
-> **AxisScaleSnapshot** = \[[`AxisScaleName`](AxisScaleName.md), `number`\]
+> **AxisScaleSnapshot** = \[`scale`: [`AxisScaleName`](AxisScaleName.md), `linthresh?`: `number`\]
 
 Defined in: [shared.ts:77](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/shared.ts#L77)
 
