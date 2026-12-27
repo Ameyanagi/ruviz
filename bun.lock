@@ -27,7 +27,7 @@
     },
     "packages/ruviz": {
       "name": "ruviz",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "devDependencies": {
         "typescript": "^7.1.2",
         "vitepress": "^2.0.0-alpha.21",

@@ -48,7 +48,7 @@ at `t`.
 
 ```toml
 [dependencies]
-ruviz = "0.16.0"
+ruviz = "0.17.0"
 ```
 
 Useful opt-in features:

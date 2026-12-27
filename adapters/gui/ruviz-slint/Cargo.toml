@@ -29,7 +29,7 @@ gpu = ["ruviz/gpu"]
 "3d-gpu" = ["3d", "gpu"]
 
 [dependencies]
-ruviz = { version = "=0.16.0", path = "../../.." }
+ruviz = { version = "=0.17.0", path = "../../.." }
 slint = { version = "~1.18", default-features = false, features = ["std", "compat-1-2"] }
 # Slint 1.18 moved these features out of std. Its generated context menu
 # embeds an SVG icon even for a consumer that hasn't chosen a renderer.

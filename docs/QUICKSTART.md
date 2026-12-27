@@ -2,18 +2,13 @@
 
 Get started with ruviz in less than 5 minutes!
 
-## What's New in v0.16.0
+## What's New in v0.17.0
 
-- `Plot::legend_style` and `Plot::legend_spacing` (also on `PlotBuilder`) expose
-  frameless legends, custom frame borders, and font-scaled spacing, with
-  `LegendStyle` and `LegendSpacing` re-exported from the prelude.
-- `ruviz-gpui` migrated to GPUI 0.3 from crates.io (Rust 1.100 MSRV for GPUI;
-  core, `ruviz-egui`, and `ruviz-iced` stay on Rust 1.92), and all three
-  desktop adapters improve live-data frame pacing and memory usage.
-
-See the [release notes for v0.16.0](releases/v0.16.0.md) and the
-[project changelog](../CHANGELOG.md). v0.15.2 fixed Typst-mode raster legend
-frame sizing; see its [release notes](releases/v0.15.2.md).
+- Streaming plots reuse previously rendered data when you append points.
+- Browser exports include live updates. Notebook plots respect the requested
+  figure size and support keyboard controls for resizing, saving and resetting.
+- The GPU backend uses wgpu 31. See the [migration notes](releases/v0.17.0.md#upgrading-from-016)
+  for changes to GPU submissions and pooled buffers.
 
 ## Installation
 
@@ -26,7 +21,7 @@ cd my_plot
 2. **Add ruviz to your `Cargo.toml`**:
 ```toml
 [dependencies]
-ruviz = "0.16.0"
+ruviz = "0.17.0"
 ```
 
 3. **Write your first plot** in `src/main.rs`:
@@ -65,8 +60,8 @@ an embedded interactive plot view:
 
 ```toml
 [dependencies]
-ruviz = "0.16.0"
-ruviz-gpui = "0.16.0"
+ruviz = "0.17.0"
+ruviz-gpui = "0.17.0"
 ```
 
 `ruviz-gpui` is supported on Linux, macOS, and Windows. On Windows, prefer the
@@ -94,7 +89,7 @@ If you want publication-style math in labels and titles, enable Typst text rende
 
 ```toml
 [dependencies]
-ruviz = { version = "0.16.0", features = ["typst-math"] }
+ruviz = { version = "0.17.0", features = ["typst-math"] }
 ```
 
 `.typst(true)` is only available when `typst-math` is enabled. The configured
@@ -113,7 +108,7 @@ If you want Typst to stay optional in your own crate, forward a local feature fi
 
 ```toml
 [dependencies]
-ruviz = { version = "0.16.0", default-features = false }
+ruviz = { version = "0.17.0", default-features = false }
 
 [features]
 default = []
@@ -372,7 +367,7 @@ Plot::new()
 ### With polars (requires `polars_support` feature)
 ```toml
 [dependencies]
-ruviz = { version = "0.16.0", features = ["polars_support"] }
+ruviz = { version = "0.17.0", features = ["polars_support"] }
 polars = "0.50"
 ```
 
@@ -400,7 +395,7 @@ Plot::new()
 only when you have benchmarked a path that benefits from the extra SIMD support:
 ```toml
 [dependencies]
-ruviz = { version = "0.16.0", features = ["performance"] }
+ruviz = { version = "0.17.0", features = ["performance"] }
 ```
 
 ### Large Dataset Export

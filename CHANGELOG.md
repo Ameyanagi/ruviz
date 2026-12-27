@@ -4,11 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
 ### Fixed
 
 - Browser PNG and SVG exports now reflect live data changes and can run
   concurrently. Worker sessions refresh edited observables without resetting
-  the viewport. Cancelling a gesture ends dragging and brushing.
+  the viewport or clearing valid selections. Reversing the mouse wheel at a
+  zoom limit now works. Cancelling a gesture ends dragging and brushing.
 - Streaming appends preserve transparency and draw order. The renderer reuses
   completed data blocks and redraws the full plot when layering requires it.
 - GIF recordings honor the requested frame rate to centisecond precision.
@@ -30,7 +33,8 @@ All notable changes to this project will be documented in this file.
 - Use `try_kde_2d` or `try_compute_kde_2d_plot` to reject unequal input lengths.
   `PooledBuffer::as_mut_ptr` now requires a mutable borrow.
 - Updated Rust, Python and web dependencies, including Typst 0.15, Slint 1.18,
-  Bun 1.5 and Vite 8. TypeDoc uses TypeScript 6.
+  Bun 1.5 and Vite 8. The SDK builds with TypeScript 7.1.2 and TypeDoc uses
+  TypeScript 6.
 - Typst raster labels keep their existing size of one pixel per point. The
   renderer now shares ruviz’s pixel format and skips a full image copy.
 
