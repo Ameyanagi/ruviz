@@ -4188,7 +4188,8 @@ mod tests {
             SlotOptions::default(),
         );
         controller.resize(14, 200.0, 120.0, 1.0);
-        wait_for(|| controller.installed_size(14) == Some((200, 120)));
+        wait_for_settled_frame_after(&controller, 14, 0);
+        assert_eq!(controller.installed_size(14), Some((200, 120)));
         let entered = Arc::new(std::sync::Barrier::new(2));
         let release = Arc::new(std::sync::Barrier::new(2));
         *controller
@@ -4197,11 +4198,11 @@ mod tests {
             .lock()
             .expect("Slint render barrier lock poisoned") =
             Some((Arc::clone(&entered), Arc::clone(&release)));
-        controller.wheel(14, -20.0, LogicalPoint::new(100.0, 60.0));
+        assert!(controller.wheel(14, -20.0, LogicalPoint::new(100.0, 60.0)));
         entered.wait();
         let session = two_d_session(controller.inner.plot_handle(14).unwrap());
         let after_first = session.view_bounds_snapshot().visible_bounds;
-        controller.wheel(14, -20.0, LogicalPoint::new(100.0, 60.0));
+        assert!(!controller.wheel(14, -20.0, LogicalPoint::new(100.0, 60.0)));
         assert_eq!(session.view_bounds_snapshot().visible_bounds, after_first);
         *controller
             .inner
@@ -4225,7 +4226,8 @@ mod tests {
             SlotOptions::default(),
         );
         controller.resize(30, 200.0, 120.0, 1.0);
-        wait_for(|| controller.installed_size(30) == Some((200, 120)));
+        wait_for_settled_frame_after(&controller, 30, 0);
+        assert_eq!(controller.installed_size(30), Some((200, 120)));
         let entered = Arc::new(std::sync::Barrier::new(2));
         let release = Arc::new(std::sync::Barrier::new(2));
         *controller
@@ -4346,7 +4348,8 @@ mod tests {
             SlotOptions::default(),
         );
         controller.resize(16, 200.0, 120.0, 1.0);
-        wait_for(|| controller.installed_size(16) == Some((200, 120)));
+        wait_for_settled_frame_after(&controller, 16, 0);
+        assert_eq!(controller.installed_size(16), Some((200, 120)));
         let entered = Arc::new(std::sync::Barrier::new(2));
         let release = Arc::new(std::sync::Barrier::new(2));
         *controller
@@ -4639,6 +4642,8 @@ mod tests {
     }
 
     /// Wait until a newer frame is installed and the slot's render lane is idle.
+    /// A resize can queue another render at the same size. Before arming an
+    /// input barrier, let that job finish so it cannot present the new input.
     fn wait_for_settled_frame_after(controller: &RuvizController, slot: SlotId, generation: u64) {
         wait_for(|| {
             controller
