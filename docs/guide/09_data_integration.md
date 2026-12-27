@@ -184,7 +184,7 @@ Plot::new()
 ```toml
 [dependencies]
 ruviz = { version = "0.16.0", features = ["nalgebra_support"] }
-nalgebra = "0.32"
+nalgebra = "0.34"
 ```
 
 ### Vector and Matrix Usage

@@ -335,7 +335,9 @@ class DocumentedVersionPinTests(unittest.TestCase):
             with (
                 mock.patch.object(check_docs, "ROOT", root),
                 mock.patch.object(
-                    check_docs, "tracked_files", return_value=sorted(files)
+                    check_docs, "tracked_files", return_value=sorted(
+                        name for name in files if name.endswith(".md")
+                    )
                 ),
                 mock.patch.object(
                     check_docs, "local_crate_versions", return_value=crates
@@ -367,6 +369,14 @@ class DocumentedVersionPinTests(unittest.TestCase):
         self.assertEqual(len(errors), 2, errors)
         self.assertIn("docs/a.md:1", errors[0])
         self.assertIn("docs/b.md:1", errors[1])
+
+    def test_flags_stale_crate_level_rustdoc_pin(self) -> None:
+        errors = self.pins_in(
+            {"src/lib.rs": '//! [dependencies]\n//! ruviz = { version = "0.4" }\n'},
+            {"ruviz": "0.16.0"},
+        )
+        self.assertEqual(len(errors), 1)
+        self.assertIn("src/lib.rs:2", errors[0])
 
     def test_accepts_current_pins_and_reports_the_offending_line(self) -> None:
         errors = self.pins_in(

@@ -37,7 +37,12 @@ You can disable that wiring through `CanvasSessionOptions` or
 
 When input wiring is disabled, call `resize()`, `pointerDown()`,
 `pointerMove()`, `pointerUp()`, `pointerLeave()`, and `wheel()` directly with
-canvas pixel coordinates.
+canvas pixel coordinates. Call `pointerLeave()` to cancel a drag when pointer
+capture is lost. The built-in bindings combine pointer moves within each
+animation frame and send the last move before release.
+
+Call `session.dispose()` on unmount to release listeners, resize observers and
+the worker. Use `session.detach()` to clear the plot and reuse the session.
 
 ## Hit Queries and Series Visibility
 
@@ -84,7 +89,10 @@ serialized into snapshots and rehydrated later.
 
 Observable sources work with line, scatter, bar, histogram, boxplot, and
 error-bar inputs. Sine signals can be used as the `y` source for line and
-scatter plots. After mutating an observable or advancing session time, call
-`session.render()` to draw the next frame.
+scatter plots. Call `session.render()` after `replace()` or `setAt()`. The main
+thread reads the live source. A worker receives a fresh snapshot with all
+pending edits and keeps the current viewport. You can also await
+`session.setPlot(plot)` to wait for the worker to draw changed data.
+`session.setTime(seconds)` draws the next signal frame automatically.
 
 <PlotGallery :categories="['interactive']" />

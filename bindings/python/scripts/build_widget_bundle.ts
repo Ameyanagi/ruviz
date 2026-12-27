@@ -9,7 +9,7 @@ const wasmPath = resolve(
   "packages",
   "ruviz",
   "generated",
-  "raw",
+  "widget-raw",
   "ruviz_web_raw_bg.wasm",
 );
 
@@ -68,6 +68,9 @@ const result = await Bun.build({
     {
       name: "inline-ruviz-wasm",
       setup(build) {
+        build.onResolve({ filter: /\/generated\/raw\/ruviz_web_raw\.js$/ }, () => ({
+          path: resolve(dirname(wasmPath), "ruviz_web_raw.js"),
+        }));
         build.onResolve({ filter: /^virtual:ruviz-wasm$/ }, () => ({
           namespace: "inline-ruviz-wasm",
           path: "virtual:ruviz-wasm",

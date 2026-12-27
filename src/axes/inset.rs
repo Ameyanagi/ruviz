@@ -240,6 +240,7 @@ mod tests {
 
         let (x, y, w, h) = inset.screen_rect(parent);
         assert!((x - 300.0).abs() < 1e-10); // 100 + 0.5 * 400
+        assert!((y - 130.0).abs() < 1e-10); // Origin is at the top left
         assert!((w - 160.0).abs() < 1e-10); // 0.4 * 400
         assert!((h - 120.0).abs() < 1e-10); // 0.4 * 300
     }

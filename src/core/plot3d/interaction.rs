@@ -353,6 +353,9 @@ pub struct InteractivePlot3DSession {
     camera_generation: u64,
     target_generation: u64,
     request_generation: u64,
+    // Frames from before a camera jump or session replacement cannot be
+    // used as intermediate frames during the next gesture.
+    camera_request_floor: u64,
     active_drag: Option<ActiveDrag3D>,
     current_pick: Option<StampedPick3D>,
     #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
@@ -387,6 +390,7 @@ impl InteractivePlot3DSession {
             camera_generation: 0,
             target_generation: 0,
             request_generation: 0,
+            camera_request_floor: 0,
             active_drag: None,
             current_pick: None,
             #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
@@ -441,6 +445,7 @@ impl InteractivePlot3DSession {
             camera_generation: 0,
             target_generation: 0,
             request_generation: 0,
+            camera_request_floor: 0,
             active_drag: None,
             current_pick: None,
             #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
@@ -519,6 +524,12 @@ impl InteractivePlot3DSession {
 
     /// Replace the current camera without rebuilding scene geometry.
     pub fn set_camera(&mut self, camera: Camera3D) -> Result<()> {
+        self.update_camera(camera)?;
+        self.camera_request_floor = self.request_generation;
+        Ok(())
+    }
+
+    fn update_camera(&mut self, camera: Camera3D) -> Result<()> {
         camera.validate()?;
         if camera != self.frame.camera {
             let next_generation = self.camera_generation.checked_add(1).ok_or_else(|| {
@@ -547,7 +558,7 @@ impl InteractivePlot3DSession {
                 (self.frame.camera.get_elevation_deg() - delta_y * ORBIT_DEGREES_PER_PIXEL)
                     .clamp(-89.9, 89.9),
             );
-        self.set_camera(camera)
+        self.update_camera(camera)
     }
 
     /// Pan by a screen-space drag delta in pixels.
@@ -575,7 +586,7 @@ impl InteractivePlot3DSession {
         // target the view will never honour and that takes as many drags to
         // undo.
         let moved_target = clamp_to_bounds(moved_target, self.frame.bounds);
-        self.set_camera(self.frame.camera.look_at(moved_target))
+        self.update_camera(self.frame.camera.look_at(moved_target))
     }
 
     /// Multiply the current zoom by a positive factor.
@@ -586,7 +597,7 @@ impl InteractivePlot3DSession {
             )));
         }
         let zoom = (self.frame.camera.get_zoom() * factor).clamp(MIN_ZOOM, MAX_ZOOM);
-        self.set_camera(self.frame.camera.zoom(zoom))
+        self.update_camera(self.frame.camera.zoom(zoom))
     }
 
     /// Restore the camera supplied by the original builder.
@@ -846,6 +857,29 @@ impl InteractivePlot3DSession {
         self.is_view_current(stamp.view) && stamp.request_generation == self.request_generation
     }
 
+    /// Whether a finished image can advance the displayed view during orbit,
+    /// pan or zoom. An intermediate camera must be newer than the displayed
+    /// camera and belong to the current scene, target and continuous gesture.
+    /// Picking still requires [`Self::is_view_current`].
+    pub fn can_present_render_stamp(
+        &self,
+        stamp: RenderStamp3D,
+        displayed: Option<ViewStamp3D>,
+    ) -> bool {
+        let view = stamp.view;
+        let current = self.view_stamp();
+        self.is_render_current(stamp)
+            || (stamp.request_generation > self.camera_request_floor
+                && view.same_scene(current)
+                && view.same_target(current)
+                && view.camera_generation < current.camera_generation
+                && displayed.is_none_or(|previous| {
+                    !previous.same_scene(view)
+                        || !previous.same_target(view)
+                        || previous.camera_generation < view.camera_generation
+                }))
+    }
+
     /// Classify a completed background render without presenting stale pixels.
     pub fn classify_render(&self, rendered: RenderedImage3D) -> BackgroundRenderOutcome3D {
         if self.is_render_current(rendered.stamp) {
@@ -1032,6 +1066,7 @@ impl InteractivePlot3DSession {
                         "3D render request space was exhausted during replacement".to_string(),
                     )
                 })?;
+        replacement.camera_request_floor = replacement.request_generation;
         replacement.active_drag = None;
         replacement.current_pick = None;
         #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
@@ -1674,6 +1709,40 @@ mod tests {
             BackgroundRenderOutcome3D::Current(_)
         ));
         assert_eq!(image_size, (48, 40));
+    }
+
+    #[test]
+    fn intermediate_camera_frames_advance_only_until_a_view_discontinuity() {
+        let mut session = scatter3d(&[0.0], &[0.0], &[0.0])
+            .interactive_session()
+            .unwrap();
+        let initial = session.view_stamp();
+        session.orbit(1.0, 0.0).unwrap();
+        let first = session.background_render_job().unwrap().stamp();
+        session.zoom_by(1.1).unwrap();
+        let second = session.background_render_job().unwrap().stamp();
+        session.orbit(3.0, 0.0).unwrap();
+        assert!(session.can_present_render_stamp(first, Some(initial)));
+        assert!(!session.is_view_current(first.view()));
+        assert!(session.can_present_render_stamp(second, Some(first.view())));
+        assert!(!session.can_present_render_stamp(first, Some(second.view())));
+        assert!(!session.can_present_render_stamp(first, Some(first.view())));
+
+        session.reset_view().unwrap();
+        session.orbit(1.0, 1.0).unwrap();
+        assert!(!session.can_present_render_stamp(second, Some(initial)));
+        let before_resize = session.background_render_job().unwrap().stamp();
+        session.resize(96, 64, 1.0).unwrap();
+        session.zoom_by(1.1).unwrap();
+        assert!(!session.can_present_render_stamp(before_resize, None));
+        let mut replacement = scatter3d(&[1.0], &[0.0], &[0.0])
+            .interactive_session()
+            .unwrap();
+        let before_replace = replacement.background_render_job().unwrap().stamp();
+        session.try_replace(replacement).unwrap();
+        session.orbit(2.0, 2.0).unwrap();
+        assert!(!session.can_present_render_stamp(before_replace, None));
+        assert!(!session.can_present_render_stamp(first, None));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-WASM_PACK_VERSION="0.14.0"
+WASM_PACK_VERSION="0.15.2"
 WASM_PACK_REPO="https://github.com/wasm-bindgen/wasm-pack/releases/download"
 CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/ruviz-tools/wasm-pack/${WASM_PACK_VERSION}"
 

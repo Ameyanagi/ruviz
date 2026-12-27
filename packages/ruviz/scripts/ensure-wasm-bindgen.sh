@@ -44,7 +44,7 @@ fi
 if [[ "${WASM_BINDGEN_DEP}" == wasm-bindgen\ * ]]; then
   WASM_BINDGEN_VERSION="${WASM_BINDGEN_DEP#wasm-bindgen }"
 else
-  mapfile -t WASM_BINDGEN_VERSIONS < <(
+  WASM_BINDGEN_VERSION="$(
     awk '
       $0 == "[[package]]" { in_package = 0 }
       $0 == "name = \"wasm-bindgen\"" { in_package = 1; next }
@@ -54,14 +54,14 @@ else
         in_package = 0
       }
     ' "${REPO_ROOT}/Cargo.lock" | sort -u
-  )
+  )"
 
-  if (( ${#WASM_BINDGEN_VERSIONS[@]} != 1 )); then
+  # Command substitution strips trailing newlines. An internal newline
+  # means sort -u found more than one version.
+  if [[ -z "${WASM_BINDGEN_VERSION}" || "${WASM_BINDGEN_VERSION}" == *$'\n'* ]]; then
     echo "failed to disambiguate wasm-bindgen version from Cargo.lock" >&2
     exit 1
   fi
-
-  WASM_BINDGEN_VERSION="${WASM_BINDGEN_VERSIONS[0]}"
 fi
 
 INSTALL_DIR="${CACHE_ROOT}/${WASM_BINDGEN_VERSION}"

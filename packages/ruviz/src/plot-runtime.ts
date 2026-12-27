@@ -1,7 +1,4 @@
-import type {
-  JsPlot as RawJsPlot,
-  ObservableVecF64 as RawObservableVecF64,
-} from "../generated/raw/ruviz_web_raw.js";
+import type { JsPlot as RawJsPlot } from "../generated/raw/ruviz_web_raw.js";
 import type {
   BackendPreference,
   NumericReactiveSourceSnapshot,
@@ -48,14 +45,7 @@ function sourceValues(
     throw new Error("sine-signal sources do not expose direct values");
   }
 
-  return [...source.values];
-}
-
-function toObservable(
-  module: RawModule,
-  source: NumericReactiveSourceSnapshot,
-): RawObservableVecF64 {
-  return new module.ObservableVecF64(Float64Array.from(source.values));
+  return source.values;
 }
 
 /** The plot-level settings of a snapshot, without its series. */
@@ -238,175 +228,186 @@ export function applySnapshotMetadata(rawPlot: RawJsPlot, snapshot: PlotSnapshot
 
 export function buildRawPlotFromSnapshot(snapshot: PlotSnapshot, module: RawModule): RawJsPlot {
   const rawPlot = new module.JsPlot();
-  applySnapshotMetadata(rawPlot, snapshot);
+  const temporary: { free(): void }[] = [];
+  const toObservable = (source: NumericReactiveSourceSnapshot) => {
+    const handle = new module.ObservableVecF64(Float64Array.from(source.values));
+    temporary.push(handle);
+    return handle;
+  };
 
-  for (const series of snapshot.series) {
-    switch (series.kind) {
-      case "line":
-      case "scatter": {
-        if (series.y.kind === "sine-signal") {
-          const signal = module.SignalVecF64.sineWave(
-            series.y.options.points,
-            series.y.options.domainStart,
-            series.y.options.domainEnd,
-            series.y.options.amplitude,
-            series.y.options.cycles,
-            series.y.options.phaseVelocity,
-            series.y.options.phaseOffset,
-            series.y.options.verticalOffset,
-          );
+  try {
+    applySnapshotMetadata(rawPlot, snapshot);
+
+    for (const series of snapshot.series) {
+      switch (series.kind) {
+        case "line":
+        case "scatter": {
+          if (series.y.kind === "sine-signal") {
+            const signal = module.SignalVecF64.sineWave(
+              series.y.options.points,
+              series.y.options.domainStart,
+              series.y.options.domainEnd,
+              series.y.options.amplitude,
+              series.y.options.cycles,
+              series.y.options.phaseVelocity,
+              series.y.options.phaseOffset,
+              series.y.options.verticalOffset,
+            );
+            temporary.push(signal);
+            const xValues = Float64Array.from(sourceValues(series.x));
+
+            if (series.kind === "line") {
+              rawPlot.line_signal(xValues, signal, series.style);
+            } else {
+              rawPlot.scatter_signal(xValues, signal, series.style);
+            }
+            break;
+          }
+
+          if (series.x.kind === "observable" || series.y.kind === "observable") {
+            const xObservable = toObservable(series.x);
+            const yObservable = toObservable(series.y);
+
+            if (series.kind === "line") {
+              rawPlot.line_observable(xObservable, yObservable, series.style);
+            } else {
+              rawPlot.scatter_observable(xObservable, yObservable, series.style);
+            }
+            break;
+          }
+
           const xValues = Float64Array.from(sourceValues(series.x));
-
+          const yValues = Float64Array.from(sourceValues(series.y));
           if (series.kind === "line") {
-            rawPlot.line_signal(xValues, signal, series.style);
+            rawPlot.line(xValues, yValues, series.style);
           } else {
-            rawPlot.scatter_signal(xValues, signal, series.style);
+            rawPlot.scatter(xValues, yValues, series.style);
           }
           break;
         }
-
-        if (series.x.kind === "observable" || series.y.kind === "observable") {
-          const xObservable = toObservable(module, series.x);
-          const yObservable = toObservable(module, series.y);
-
-          if (series.kind === "line") {
-            rawPlot.line_observable(xObservable, yObservable, series.style);
+        case "bar": {
+          if (series.values.kind === "observable") {
+            rawPlot.bar_observable(series.categories, toObservable(series.values), series.style);
           } else {
-            rawPlot.scatter_observable(xObservable, yObservable, series.style);
+            rawPlot.bar(series.categories, Float64Array.from(series.values.values), series.style);
           }
           break;
         }
-
-        const xValues = Float64Array.from(sourceValues(series.x));
-        const yValues = Float64Array.from(sourceValues(series.y));
-        if (series.kind === "line") {
-          rawPlot.line(xValues, yValues, series.style);
-        } else {
-          rawPlot.scatter(xValues, yValues, series.style);
+        case "histogram": {
+          if (series.data.kind === "observable") {
+            rawPlot.histogram_observable(toObservable(series.data), series.style);
+          } else {
+            rawPlot.histogram(Float64Array.from(series.data.values), series.style);
+          }
+          break;
         }
-        break;
-      }
-      case "bar": {
-        if (series.values.kind === "observable") {
-          rawPlot.bar_observable(
-            series.categories,
-            toObservable(module, series.values),
+        case "boxplot": {
+          if (series.data.kind === "observable") {
+            rawPlot.boxplot_observable(toObservable(series.data), series.style);
+          } else {
+            rawPlot.boxplot(Float64Array.from(series.data.values), series.style);
+          }
+          break;
+        }
+        case "heatmap":
+          rawPlot.heatmap(Float64Array.from(series.values), series.rows, series.cols);
+          break;
+        case "error-bars": {
+          if (
+            series.x.kind === "observable" ||
+            series.y.kind === "observable" ||
+            series.yErrors.kind === "observable"
+          ) {
+            rawPlot.error_bars_observable(
+              toObservable(series.x),
+              toObservable(series.y),
+              toObservable(series.yErrors),
+              series.style,
+            );
+          } else {
+            rawPlot.error_bars(
+              Float64Array.from(series.x.values),
+              Float64Array.from(series.y.values),
+              Float64Array.from(series.yErrors.values),
+              series.style,
+            );
+          }
+          break;
+        }
+        case "error-bars-xy": {
+          if (
+            series.x.kind === "observable" ||
+            series.y.kind === "observable" ||
+            series.xErrors.kind === "observable" ||
+            series.yErrors.kind === "observable"
+          ) {
+            rawPlot.error_bars_xy_observable(
+              toObservable(series.x),
+              toObservable(series.y),
+              toObservable(series.xErrors),
+              toObservable(series.yErrors),
+              series.style,
+            );
+          } else {
+            rawPlot.error_bars_xy(
+              Float64Array.from(series.x.values),
+              Float64Array.from(series.y.values),
+              Float64Array.from(series.xErrors.values),
+              Float64Array.from(series.yErrors.values),
+              series.style,
+            );
+          }
+          break;
+        }
+        case "kde":
+          rawPlot.kde(Float64Array.from(series.data), series.style);
+          break;
+        case "ecdf":
+          rawPlot.ecdf(Float64Array.from(series.data), series.style);
+          break;
+        case "contour":
+          rawPlot.contour(
+            Float64Array.from(series.x),
+            Float64Array.from(series.y),
+            Float64Array.from(series.z),
             series.style,
           );
-        } else {
-          rawPlot.bar(series.categories, Float64Array.from(series.values.values), series.style);
+          break;
+        case "pie":
+          if (series.labels && series.labels.length > 0) {
+            rawPlot.pie_with_labels(Float64Array.from(series.values), series.labels);
+          } else {
+            rawPlot.pie(Float64Array.from(series.values));
+          }
+          break;
+        case "radar": {
+          const flattened: number[] = [];
+          const names: string[] = [];
+          for (const item of series.series) {
+            flattened.push(...item.values);
+            names.push(item.name ?? "");
+          }
+          rawPlot.radar(series.labels, names, Float64Array.from(flattened));
+          break;
         }
-        break;
-      }
-      case "histogram": {
-        if (series.data.kind === "observable") {
-          rawPlot.histogram_observable(toObservable(module, series.data), series.style);
-        } else {
-          rawPlot.histogram(Float64Array.from(series.data.values), series.style);
-        }
-        break;
-      }
-      case "boxplot": {
-        if (series.data.kind === "observable") {
-          rawPlot.boxplot_observable(toObservable(module, series.data), series.style);
-        } else {
-          rawPlot.boxplot(Float64Array.from(series.data.values), series.style);
-        }
-        break;
-      }
-      case "heatmap":
-        rawPlot.heatmap(Float64Array.from(series.values), series.rows, series.cols);
-        break;
-      case "error-bars": {
-        if (
-          series.x.kind === "observable" ||
-          series.y.kind === "observable" ||
-          series.yErrors.kind === "observable"
-        ) {
-          rawPlot.error_bars_observable(
-            toObservable(module, series.x),
-            toObservable(module, series.y),
-            toObservable(module, series.yErrors),
+        case "violin":
+          rawPlot.violin(Float64Array.from(series.data), series.style);
+          break;
+        case "polar-line":
+          rawPlot.polar_line(
+            Float64Array.from(series.r),
+            Float64Array.from(series.theta),
             series.style,
           );
-        } else {
-          rawPlot.error_bars(
-            Float64Array.from(series.x.values),
-            Float64Array.from(series.y.values),
-            Float64Array.from(series.yErrors.values),
-            series.style,
-          );
-        }
-        break;
+          break;
       }
-      case "error-bars-xy": {
-        if (
-          series.x.kind === "observable" ||
-          series.y.kind === "observable" ||
-          series.xErrors.kind === "observable" ||
-          series.yErrors.kind === "observable"
-        ) {
-          rawPlot.error_bars_xy_observable(
-            toObservable(module, series.x),
-            toObservable(module, series.y),
-            toObservable(module, series.xErrors),
-            toObservable(module, series.yErrors),
-            series.style,
-          );
-        } else {
-          rawPlot.error_bars_xy(
-            Float64Array.from(series.x.values),
-            Float64Array.from(series.y.values),
-            Float64Array.from(series.xErrors.values),
-            Float64Array.from(series.yErrors.values),
-            series.style,
-          );
-        }
-        break;
-      }
-      case "kde":
-        rawPlot.kde(Float64Array.from(series.data), series.style);
-        break;
-      case "ecdf":
-        rawPlot.ecdf(Float64Array.from(series.data), series.style);
-        break;
-      case "contour":
-        rawPlot.contour(
-          Float64Array.from(series.x),
-          Float64Array.from(series.y),
-          Float64Array.from(series.z),
-          series.style,
-        );
-        break;
-      case "pie":
-        if (series.labels && series.labels.length > 0) {
-          rawPlot.pie_with_labels(Float64Array.from(series.values), series.labels);
-        } else {
-          rawPlot.pie(Float64Array.from(series.values));
-        }
-        break;
-      case "radar": {
-        const flattened: number[] = [];
-        const names: string[] = [];
-        for (const item of series.series) {
-          flattened.push(...item.values);
-          names.push(item.name ?? "");
-        }
-        rawPlot.radar(series.labels, names, Float64Array.from(flattened));
-        break;
-      }
-      case "violin":
-        rawPlot.violin(Float64Array.from(series.data), series.style);
-        break;
-      case "polar-line":
-        rawPlot.polar_line(
-          Float64Array.from(series.r),
-          Float64Array.from(series.theta),
-          series.style,
-        );
-        break;
     }
-  }
 
-  return rawPlot;
+    return rawPlot;
+  } catch (error) {
+    rawPlot.free();
+    throw error;
+  } finally {
+    for (const handle of temporary) handle.free();
+  }
 }

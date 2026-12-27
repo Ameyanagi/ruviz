@@ -64,8 +64,9 @@ const session = await createCanvasSession(canvas, {
 });
 
 await session.setPlot(createPlot().line({ x: [0, 1], y: [0, 1] }));
-session.render();
 ```
+
+`setPlot()` draws the first frame. Call `session.dispose()` on unmount.
 
 The constructor options are:
 

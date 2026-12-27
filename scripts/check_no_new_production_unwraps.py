@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RISKY_CALL = re.compile(r"\.(unwrap|expect)\s*\(|\bpanic!\s*\(|\btodo!\s*\(|\bunimplemented!\s*\(")
 TEST_MODULE = re.compile(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{")
+RAW_STRING_START = re.compile(r'b?r(#*)"')
 
 
 def is_production_path(path: str) -> bool:
@@ -98,7 +99,7 @@ def rust_code_mask(source: str) -> str:
             state = "block_comment"
             continue
 
-        raw_match = re.match(r"(?:b?r)(#*)\"", source[index:])
+        raw_match = RAW_STRING_START.match(source, index)
         if raw_match:
             token = raw_match.group(0)
             raw_hashes = len(raw_match.group(1))

@@ -1,9 +1,8 @@
 # ruviz-slint
 
 `ruviz-slint` embeds static or interactive ruviz 2D and 3D plots in native
-Slint applications. Rendering is image-backed and happens on one persistent
-background worker per slot; a Slint paint or input callback never renders a
-plot.
+Slint applications. One background worker renders images for each registered
+slot. Paint and input callbacks never render a plot.
 
 ## Component library
 
@@ -27,8 +26,9 @@ responsive multi-slot layout.
 
 `RuvizPlot` stacks two `Image` elements in one fitted geometry: the plot base
 and the interaction overlay. Slint's renderer composites them, so a hover,
-tooltip, brush, or dynamic annotation only re-uploads the small overlay layer
-and the plot base is left untouched. It enables that by calling
+tooltip, brush, or dynamic annotation can reuse the plot base. The overlay
+raster has the same pixel dimensions as the base. The component enables layered
+presentation by calling
 `RuvizRuntime.overlay-supported(slot-id)`; until some component does, the
 controller keeps publishing one flat, pre-composed image in
 `RuvizRuntime.slots[i].source`. A custom component built directly on the slots
@@ -101,15 +101,27 @@ Each slot supports:
 - contain, cover, or fill image fitting;
 - pan, wheel zoom, hover, click selection, right-button brush, and reset;
 - release/capture/focus-loss drag cancellation;
-- reactive 2D redraws and latest-request-only presentation;
+- reactive 2D redraws that can display completed snapshots during live updates;
 - plot replacement with `set_plot_keep_view` to preserve a customized 2D view
   (an untouched view adopts the replacement's natural bounds), or
   `set_plot3d_keep_view` to preserve the 3D camera;
 - 3D orbit, pan, zoom, reset, picking, and pick/camera/error callbacks.
 
+Each slot keeps one render or UI installation in progress and coalesces later
+requests into one follow-up. A new 2D data value can arrive while the UI is
+installing a snapshot. The UI can still show that snapshot, then catch up to
+the newest values. A changed target, view, interaction state or replacement
+plot invalidates older snapshots. Reset View and Fit to Content stay available
+once the active plot has displayed a frame, even while live data advances.
+New picks, PNG saves and clipboard copies require a current frame.
+
+`remove_plot` releases an idle worker immediately. An active worker retires
+after its pending work finishes. Reusing the same slot before then shares
+that worker and replaces queued work from the removed plot.
+
 An unmoved right click opens the packaged context menu. Right-drag remains a
 2D brush or 3D pan after a three-logical-pixel threshold, so the menu does not
-replace either gesture. The menu can reset or fit the view, save the installed
+replace either gesture. The menu can reset or fit the view, save the current
 frame as PNG, copy it to the native image clipboard, toggle interaction, and
 apply Isometric, Front, Back, Left, Right, Top, or Bottom views to a 3D plot.
 It remains available for static slots so interaction can be enabled again.
@@ -130,10 +142,10 @@ window moves between displays.
 - `gpu`: forwards ruviz GPU capability.
 - `3d-gpu`: 3D GPU rendering followed by readback into a Slint image.
 
-GPU mode is not zero-copy. Slint receives a CPU-accessible
-`SharedPixelBuffer`; the GPU path therefore includes explicit readback. Each
-layer is copied into that buffer at most once, on a background worker, and only
-when the layer actually changed.
+Slint receives a CPU-accessible `SharedPixelBuffer`, so GPU rendering includes
+explicit readback. In layered mode the worker copies each changed layer into
+a buffer. It compares against the last presented layers when a render starts,
+so even a queued redraw can reuse layers installed since it was requested.
 
 The normal dependency deliberately enables neither a Slint renderer nor a
 window backend. Applications choose those features, and **an interactive plot

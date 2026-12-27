@@ -27,7 +27,7 @@ pub use boxen::{
 pub use ecdf::{Ecdf, EcdfConfig, EcdfData, EcdfStat, compute_ecdf, ecdf_range};
 pub use kde::{
     Kde, Kde2dPlotConfig, Kde2dPlotData, KdeConfig, KdeData, compute_kde, compute_kde_2d_plot,
-    kde_fill_polygon,
+    kde_fill_polygon, try_compute_kde_2d_plot,
 };
 pub use rug::{Rug, RugAxis, RugBuilder, RugConfig, RugData, compute_rug_lines};
 pub use violin::{

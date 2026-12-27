@@ -12,6 +12,9 @@ const chromiumWebGpuArgs =
     ? [
         "--no-sandbox",
         "--use-angle=vulkan",
+        // Chromium loses the WebGPU device when presenting worker frames
+        // with Mesa on headless Linux. Use its bundled SwiftShader driver.
+        "--use-vulkan=swiftshader",
         "--enable-features=Vulkan",
         "--disable-vulkan-surface",
         "--enable-unsafe-webgpu",
@@ -43,6 +46,9 @@ export default defineConfig({
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
+        // The headless shell can lose the WebGPU device during presentation
+        // on Linux and macOS. Use the full bundled browser in headless mode.
+        channel: ["linux", "darwin"].includes(platform()) ? "chromium" : undefined,
         launchOptions: {
           args: chromiumWebGpuArgs,
         },

@@ -1,5 +1,6 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A memory pool for efficient allocation and reuse of typed buffers.
@@ -9,42 +10,56 @@ use std::sync::{Arc, Mutex};
 pub struct MemoryPool<T> {
     /// Available buffers ready for reuse.
     available: VecDeque<Vec<T>>,
-    /// Pointers to buffers currently in use (for leak/debug statistics).
-    in_use: HashSet<usize>,
+    in_use: Arc<ActiveBuffers>,
     /// Default chunk size for new allocations.
     chunk_size: usize,
     /// Maximum number of buffers to keep in the pool.
     max_pools: usize,
-    /// Total capacity across all tracked buffers.
-    total_capacity: usize,
 }
 
-/// RAII wrapper for pooled memory that automatically returns buffer to pool on drop.
+// A buffer from a standalone pool may be dropped or taken without access
+// to the original pool. Track its lifetime independently of its address.
+#[derive(Default)]
+struct ActiveBuffers {
+    count: AtomicUsize,
+    capacity: AtomicUsize,
+}
+
+struct Lease {
+    active: Arc<ActiveBuffers>,
+    capacity: usize,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.active.count.fetch_sub(1, Ordering::Relaxed);
+        self.active
+            .capacity
+            .fetch_sub(self.capacity, Ordering::Relaxed);
+    }
+}
+
+/// Buffers from [`SharedMemoryPool`] are recycled on drop. Standalone
+/// [`MemoryPool`] buffers require [`MemoryPool::release`] for reuse.
 pub struct PooledBuffer<T> {
-    vec: Option<Vec<T>>,
+    vec: Vec<T>,
+    lease: Option<Lease>,
     pool: Option<Arc<Mutex<MemoryPool<T>>>>,
 }
 
 impl<T> MemoryPool<T> {
     /// Create a new memory pool with the specified initial capacity.
     pub fn new(initial_capacity: usize) -> Self {
-        Self {
-            available: VecDeque::new(),
-            in_use: HashSet::new(),
-            chunk_size: initial_capacity,
-            max_pools: 10,
-            total_capacity: 0,
-        }
+        Self::with_config(initial_capacity, 10)
     }
 
     /// Create a memory pool with custom configuration.
     pub fn with_config(chunk_size: usize, max_pools: usize) -> Self {
         Self {
             available: VecDeque::new(),
-            in_use: HashSet::new(),
+            in_use: Arc::default(),
             chunk_size,
             max_pools,
-            total_capacity: 0,
         }
     }
 
@@ -52,35 +67,37 @@ impl<T> MemoryPool<T> {
     ///
     /// The returned vector has `len == 0` and `capacity >= min_capacity`.
     pub fn acquire(&mut self, min_capacity: usize) -> PooledBuffer<T> {
-        let mut vec = self
+        let vec = self
             .take_buffer(min_capacity)
-            .unwrap_or_else(|| self.allocate_buffer(min_capacity));
-
-        vec.clear();
-        self.in_use.insert(vec.as_ptr() as usize);
-
+            .unwrap_or_else(|| Vec::with_capacity(min_capacity.max(self.chunk_size)));
+        // Vec reports usize::MAX for zero-sized elements, which need no storage.
+        let capacity = if size_of::<T>() == 0 {
+            0
+        } else {
+            vec.capacity()
+        };
+        self.in_use.count.fetch_add(1, Ordering::Relaxed);
+        self.in_use.capacity.fetch_add(capacity, Ordering::Relaxed);
         PooledBuffer {
-            vec: Some(vec),
+            vec,
+            lease: Some(Lease {
+                active: self.in_use.clone(),
+                capacity,
+            }),
             pool: None,
         }
     }
 
     /// Release a buffer back to the pool for reuse.
-    pub fn release(&mut self, mut buffer: PooledBuffer<T>) {
-        if let Some(vec) = buffer.vec.take() {
-            self.release_vec(vec);
-        }
+    pub fn release(&mut self, buffer: PooledBuffer<T>) {
+        self.release_vec(buffer.into_inner());
     }
 
-    /// Release a raw vector back to the pool.
+    /// Adopt a raw vector for reuse if the pool has space.
     pub fn release_vec(&mut self, mut vec: Vec<T>) {
-        self.in_use.remove(&(vec.as_ptr() as usize));
-        vec.clear();
-
         if self.available.len() < self.max_pools {
+            vec.clear();
             self.available.push_back(vec);
-        } else {
-            self.total_capacity = self.total_capacity.saturating_sub(vec.capacity());
         }
     }
 
@@ -89,28 +106,24 @@ impl<T> MemoryPool<T> {
         self.available.len()
     }
 
-    /// Get the total capacity across all buffers.
+    /// Element capacity of active and available allocations. Zero-sized types
+    /// have no backing allocation and contribute zero.
     pub fn total_capacity(&self) -> usize {
-        self.total_capacity
+        if size_of::<T>() == 0 {
+            return 0;
+        }
+        self.in_use.capacity.load(Ordering::Relaxed)
+            + self.available.iter().map(Vec::capacity).sum::<usize>()
     }
 
     /// Get the number of buffers currently in use.
     pub fn in_use_count(&self) -> usize {
-        self.in_use.len()
+        self.in_use.count.load(Ordering::Relaxed)
     }
 
     /// Shrink the pool by removing unused buffers.
     pub fn shrink_unused(&mut self) {
-        if self.available.is_empty() {
-            return;
-        }
-
-        let target_size = (self.available.len() / 2).max(1);
-        while self.available.len() > target_size {
-            if let Some(vec) = self.available.pop_back() {
-                self.total_capacity = self.total_capacity.saturating_sub(vec.capacity());
-            }
-        }
+        self.available.truncate((self.available.len() / 2).max(1));
     }
 
     fn take_buffer(&mut self, min_capacity: usize) -> Option<Vec<T>> {
@@ -120,12 +133,6 @@ impl<T> MemoryPool<T> {
             }
         }
         None
-    }
-
-    fn allocate_buffer(&mut self, min_capacity: usize) -> Vec<T> {
-        let capacity = min_capacity.max(self.chunk_size);
-        self.total_capacity += capacity;
-        Vec::with_capacity(capacity)
     }
 }
 
@@ -139,7 +146,8 @@ impl<T> PooledBuffer<T> {
     /// Create a new unmanaged buffer from owned vector data.
     pub fn new_unmanaged(data: Vec<T>) -> Self {
         Self {
-            vec: Some(data),
+            vec: data,
+            lease: None,
             pool: None,
         }
     }
@@ -151,16 +159,18 @@ impl<T> PooledBuffer<T> {
         mut buffer: PooledBuffer<T>,
         pool: Arc<Mutex<MemoryPool<T>>>,
     ) -> Self {
-        let vec = buffer.vec.take();
-        Self {
-            vec,
-            pool: Some(pool),
-        }
+        buffer.pool = Some(pool);
+        buffer
+    }
+
+    /// Callers must reserve through the pool before growing the vector.
+    pub(super) fn vec_mut(&mut self) -> &mut Vec<T> {
+        &mut self.vec
     }
 
     /// Get the length of the buffer.
     pub fn len(&self) -> usize {
-        self.vec.as_ref().map_or(0, Vec::len)
+        self.vec.len()
     }
 
     /// Check if the buffer is empty.
@@ -170,17 +180,21 @@ impl<T> PooledBuffer<T> {
 
     /// Get the capacity of the buffer.
     pub fn capacity(&self) -> usize {
-        self.vec.as_ref().map_or(0, Vec::capacity)
+        self.vec.capacity()
     }
 
     /// Get a raw pointer to the buffer data.
     pub fn as_ptr(&self) -> *const T {
-        self.vec.as_ref().map_or(std::ptr::null(), Vec::as_ptr)
+        self.vec.as_ptr()
     }
 
     /// Get a mutable raw pointer to the buffer data.
-    pub fn as_mut_ptr(&self) -> *mut T {
-        self.as_ptr() as *mut T
+    ///
+    /// Only access initialized elements while the buffer is exclusively held.
+    /// Stop using the pointer before transferring or returning the allocation,
+    /// dropping the buffer, or creating an overlapping reference.
+    pub fn as_mut_ptr(&mut self) -> *mut T {
+        self.vec.as_mut_ptr()
     }
 
     /// Resize the logical length of the buffer.
@@ -188,43 +202,36 @@ impl<T> PooledBuffer<T> {
     where
         T: Clone,
     {
-        if let Some(vec) = self.vec.as_mut() {
-            assert!(
-                new_len <= vec.capacity(),
-                "requested length {new_len} exceeds pooled buffer capacity {}",
-                vec.capacity()
-            );
-            vec.resize(new_len, value);
-        }
+        assert!(
+            new_len <= self.capacity(),
+            "requested length {new_len} exceeds pooled buffer capacity {}",
+            self.capacity()
+        );
+        self.vec.resize(new_len, value);
     }
 
     /// Resize the logical length of the buffer, clamping to current capacity.
-    ///
-    /// This keeps pointer identity stable while the buffer is tracked in `in_use`.
     pub fn resize_clamped(&mut self, new_len: usize, value: T)
     where
         T: Clone,
     {
-        if let Some(vec) = self.vec.as_mut() {
-            let target_len = new_len.min(vec.capacity());
-            vec.resize(target_len, value);
-        }
+        self.vec.resize(new_len.min(self.capacity()), value);
     }
 
     /// Convert to a slice.
     pub fn as_slice(&self) -> &[T] {
-        self.vec.as_deref().unwrap_or(&[])
+        self.vec.as_slice()
     }
 
     /// Convert to a mutable slice.
     pub fn as_mut_slice(&mut self) -> &mut [T] {
-        self.vec.as_deref_mut().unwrap_or(&mut [])
+        self.vec.as_mut_slice()
     }
 
-    /// Extract the underlying vector and disable pool return on drop.
+    /// Transfer the vector out of the pool, ending its lease without recycling it.
     pub fn into_inner(mut self) -> Vec<T> {
         self.pool = None;
-        self.vec.take().unwrap_or_default()
+        std::mem::take(&mut self.vec)
     }
 }
 
@@ -244,11 +251,11 @@ impl<T> DerefMut for PooledBuffer<T> {
 
 impl<T> Drop for PooledBuffer<T> {
     fn drop(&mut self) {
-        if let Some(pool) = &self.pool
-            && let Some(vec) = self.vec.take()
-        {
+        if let Some(pool) = &self.pool {
+            self.vec.clear();
             let mut p = pool.lock().unwrap_or_else(|e| e.into_inner());
-            p.release_vec(vec);
+            self.lease = None;
+            p.release_vec(std::mem::take(&mut self.vec));
         }
     }
 }
@@ -333,6 +340,57 @@ mod tests {
         assert_eq!(pool.available_count(), 0);
         assert_eq!(pool.total_capacity(), 0);
         assert_eq!(pool.in_use_count(), 0);
+    }
+
+    #[test]
+    fn plain_pool_tracks_drop_transfer_and_reuse() {
+        let mut pool = MemoryPool::<u8>::with_config(8, 1);
+        let first = pool.acquire(8);
+        let second = pool.acquire(16);
+        drop(first);
+        assert_eq!(pool.in_use_count(), 1);
+        assert_eq!(pool.total_capacity(), second.capacity());
+        let taken = second.into_inner();
+        assert_eq!(pool.in_use_count(), 0);
+        assert_eq!(pool.total_capacity(), 0);
+        let capacity = taken.capacity();
+        pool.release_vec(taken);
+        let reused = pool.acquire(16);
+        let extra = pool.acquire(32);
+        pool.release(reused);
+        pool.release(extra);
+        assert_eq!(pool.in_use_count(), 0);
+        assert_eq!(pool.available_count(), 1);
+        assert_eq!(pool.total_capacity(), capacity);
+    }
+
+    #[test]
+    fn shared_buffer_transfer_and_readoption() {
+        let pool = SharedMemoryPool::<u8>::new(8);
+        let mut buffer = pool.acquire(8);
+        buffer.resize(1, 1);
+        assert_eq!(buffer.as_mut_ptr().cast_const(), buffer.as_ptr());
+        let mut owned = buffer.into_inner();
+        let stats = pool.statistics();
+        assert_eq!(stats.in_use_count, 0);
+        assert_eq!(stats.total_capacity, 0);
+        assert_eq!(stats.available_count, 0);
+        owned.reserve(64);
+        let capacity = owned.capacity();
+        pool.release_vec(owned);
+        assert_eq!(pool.statistics().total_capacity, capacity);
+        assert!(pool.acquire(capacity).is_empty());
+    }
+
+    #[test]
+    fn simultaneous_empty_buffers_have_distinct_leases() {
+        let pool = SharedMemoryPool::<u8>::new(0);
+        let first = pool.acquire(0);
+        let second = pool.acquire(0);
+        assert_eq!(pool.statistics().in_use_count, 2);
+        drop((first, second));
+        assert_eq!(pool.statistics().in_use_count, 0);
+        assert_eq!(pool.statistics().available_count, 2);
     }
 
     #[test]
