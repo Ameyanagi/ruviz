@@ -31,7 +31,10 @@ export struct RuvizSlotState {
     overlay: image,
     interactive: bool,
     is-3d: bool,
+    /// The active plot has an installed frame, even if live data has advanced.
     has-frame: bool,
+    /// The installed frame matches the current plot state.
+    can-export: bool,
     device-scale: float,
     image-fit: RuvizImageFit,
 }
@@ -82,6 +85,8 @@ export component RuvizPlot inherits Rectangle {
         root.slot-valid && RuvizRuntime.slots[root.slot-id].is-3d;
     private property <bool> has-frame:
         root.slot-valid && RuvizRuntime.slots[root.slot-id].has-frame;
+    private property <bool> can-export:
+        root.slot-valid && RuvizRuntime.slots[root.slot-id].can-export;
     private property <float> device-scale:
         root.slot-valid ? RuvizRuntime.slots[root.slot-id].device-scale : 1.0;
     private property <RuvizImageFit> image-fit:
@@ -157,14 +162,14 @@ export component RuvizPlot inherits Rectangle {
             MenuSeparator {}
             MenuItem {
                 title: @tr("Save PNG…");
-                enabled: root.has-frame;
+                enabled: root.can-export;
                 activated => {
                     RuvizRuntime.context-action(root.slot-id, RuvizContextAction.save-png);
                 }
             }
             MenuItem {
                 title: @tr("Copy Image");
-                enabled: root.has-frame;
+                enabled: root.can-export;
                 activated => {
                     RuvizRuntime.context-action(root.slot-id, RuvizContextAction.copy-image);
                 }

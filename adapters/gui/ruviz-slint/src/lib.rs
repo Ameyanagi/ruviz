@@ -186,7 +186,14 @@ type Dispatcher = Arc<dyn Fn(UiTask) -> Result<(), String> + Send + Sync + 'stat
 type PointerCallback = Arc<dyn Fn(PointerReport) + Send + Sync + 'static>;
 type ErrorCallback = Arc<dyn Fn(AdapterError) + Send + Sync + 'static>;
 type RuntimeConfigSink =
-    Arc<dyn Fn(SlotId, InteractionMode, ImageFit, f32, bool, bool) + Send + Sync + 'static>;
+    Arc<dyn Fn(SlotId, InteractionMode, ImageFit, f32, bool, FrameStatus) + Send + Sync + 'static>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameStatus {
+    Missing,
+    Stale,
+    Current,
+}
 
 #[cfg(feature = "3d")]
 type PickCallback = Arc<dyn Fn(SlotId, ruviz::core::PickHit3D) + Send + Sync + 'static>;
@@ -655,9 +662,9 @@ impl RuvizController {
         let overlay_runtime = frame_runtime.clone();
         let config_runtime = frame_runtime.clone();
         let config_sink: RuntimeConfigSink =
-            Arc::new(move |slot, mode, fit, scale, is_3d, has_frame| {
+            Arc::new(move |slot, mode, fit, scale, is_3d, frame_status| {
                 if let Some(runtime) = config_runtime.upgrade() {
-                    update_runtime_config(&runtime, slot, mode, fit, scale, is_3d, has_frame);
+                    update_runtime_config(&runtime, slot, mode, fit, scale, is_3d, frame_status);
                 }
             });
         let controller = Self::with_parts(
@@ -1940,7 +1947,7 @@ impl ControllerInner {
             let Some(inner) = weak.upgrade() else { return };
             // Read the newest values on the UI thread. A burst of data changes
             // or pointer events needs just one callback per pending slot.
-            let (interaction, fit, scale, is_3d, has_frame) = {
+            let (interaction, fit, scale, is_3d, frame_status) = {
                 let mut slots = lock_slots(&inner.slots);
                 let Some(state) = slots
                     .get_mut(&slot)
@@ -1954,11 +1961,15 @@ impl ControllerInner {
                     state.options.fit,
                     state.layout.scale_factor,
                     state.plot.is_3d(),
-                    state.current_frame().is_some(),
+                    match state.installed_frame() {
+                        None => FrameStatus::Missing,
+                        Some(frame) if frame.is_current() => FrameStatus::Current,
+                        Some(_) => FrameStatus::Stale,
+                    },
                 )
             };
             if let Err(message) = catch_callback(|| {
-                config_sink(slot, interaction, fit, scale, is_3d, has_frame);
+                config_sink(slot, interaction, fit, scale, is_3d, frame_status);
             }) {
                 inner.report_error_direct(
                     slot,
@@ -2014,7 +2025,7 @@ impl ControllerInner {
                         ImageFit::Contain,
                         1.0,
                         false,
-                        false,
+                        FrameStatus::Missing,
                     );
                 })
             {
@@ -2550,10 +2561,14 @@ enum PointerAction {
 }
 
 impl SlotState {
-    fn current_frame(&self) -> Option<&InstalledFrame> {
+    fn installed_frame(&self) -> Option<&InstalledFrame> {
         self.last_frame
             .as_ref()
-            .filter(|frame| frame.incarnation == self.incarnation && frame.is_current())
+            .filter(|frame| frame.incarnation == self.incarnation)
+    }
+
+    fn current_frame(&self) -> Option<&InstalledFrame> {
+        self.installed_frame().filter(|frame| frame.is_current())
     }
 
     fn interaction_enabled(&self) -> bool {
@@ -2577,9 +2592,8 @@ impl SlotState {
             && mapped.is_none()
             && self.drag.is_none()
             && self
-                .last_frame
-                .as_ref()
-                .is_some_and(|frame| frame.incarnation == self.incarnation && !frame.is_current())
+                .installed_frame()
+                .is_some_and(|frame| !frame.is_current())
     }
 
     fn image_size(&self) -> (u32, u32) {
@@ -2750,12 +2764,13 @@ fn update_runtime_config(
     fit: ImageFit,
     scale_factor: f32,
     is_3d: bool,
-    has_frame: bool,
+    frame_status: FrameStatus,
 ) {
     update_runtime_row(runtime, slot, |row| {
         row.interactive = interaction == InteractionMode::Interactive;
         row.is_3d = is_3d;
-        row.has_frame = has_frame;
+        row.has_frame = frame_status != FrameStatus::Missing;
+        row.can_export = frame_status == FrameStatus::Current;
         row.image_fit = match fit {
             ImageFit::Contain => RuvizImageFit::Contain,
             ImageFit::Cover => RuvizImageFit::Cover,
@@ -2905,10 +2920,6 @@ mod tests {
         let component = include_str!("../ui/ruviz.slint");
         for required in [
             "ContextMenuArea",
-            "Reset View",
-            "Fit to Content",
-            "Save PNG",
-            "Copy Image",
             "toggle-interaction",
             "3D View",
             "view-isometric",
@@ -2917,6 +2928,21 @@ mod tests {
             assert!(
                 component.contains(required),
                 "packaged context menu must contain {required}"
+            );
+        }
+        for (title, flag) in [
+            ("Reset View", "has-frame"),
+            ("Fit to Content", "has-frame"),
+            ("Save PNG…", "can-export"),
+            ("Copy Image", "can-export"),
+        ] {
+            let item = component
+                .split("MenuItem {")
+                .find(|item| item.contains(title))
+                .unwrap();
+            assert!(
+                item.contains(&format!("enabled: root.{flag};")),
+                "{title} must use {flag}"
             );
         }
         assert!(
@@ -3493,19 +3519,31 @@ mod tests {
     #[test]
     fn live_snapshots_reach_the_ui_before_the_source_stops_changing() {
         let (send, receive) = mpsc::channel();
-        let controller = RuvizController::with_dispatcher(
+        let (status, observed) = mpsc::channel();
+        let controller = RuvizController::with_parts(
             |_, _| {},
             move |task| send.send(task).map_err(|error| error.to_string()),
+            Some(Arc::new(move |_, _, _, _, _, frame| {
+                status.send(frame).unwrap()
+            })),
+            1.0,
         );
+        let next_task = || receive.recv_timeout(Duration::from_secs(30)).unwrap();
+        let menu_status = || {
+            let update = next_task();
+            update();
+            observed.try_recv().unwrap()
+        };
         let y = ruviz::data::Observable::new(vec![0.0, 0.5, 1.0]);
         controller.set_plot(
             7,
             ruviz::prelude::Plot::new().line_source(vec![0.0, 1.0, 2.0], y.clone()),
             SlotOptions::default(),
         );
+        assert_eq!(menu_status(), FrameStatus::Missing);
         let mut generation = 0;
         for step in 1..=4 {
-            let install = receive.recv_timeout(Duration::from_secs(30)).unwrap();
+            let install = next_task();
             // A faster producer advances before every UI installation.
             y.set(vec![0.0, 0.1 * f64::from(step), 1.0]);
             install();
@@ -3514,9 +3552,14 @@ mod tests {
             generation = installed;
             assert!(controller.installed_layers(7).is_none());
             assert!(!lock_slots(&controller.inner.slots)[&7].interaction_enabled());
+            // The pending menu update sees the installed snapshot. Reset and
+            // Fit stay available while export waits for the source to settle.
+            assert_eq!(menu_status(), FrameStatus::Stale);
         }
-        receive.recv_timeout(Duration::from_secs(30)).unwrap()();
+        let install = next_task();
+        install();
         assert!(controller.installed_generation(7).unwrap() > generation);
+        assert_eq!(menu_status(), FrameStatus::Current);
         assert!(controller.installed_layers(7).is_some());
         assert!(lock_slots(&controller.inner.slots)[&7].interaction_enabled());
         assert!(!controller.inner.render_lane_busy(7));

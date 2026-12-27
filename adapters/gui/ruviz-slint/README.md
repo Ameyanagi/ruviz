@@ -111,8 +111,9 @@ Each slot keeps one render or UI installation in progress and coalesces later
 requests into one follow-up. A new 2D data value can arrive while the UI is
 installing a snapshot. The UI can still show that snapshot, then catch up to
 the newest values. A changed target, view, interaction state or replacement
-plot invalidates older snapshots. New picks, PNG saves and clipboard copies
-require a current frame.
+plot invalidates older snapshots. Reset View and Fit to Content stay available
+once the active plot has displayed a frame, even while live data advances.
+New picks, PNG saves and clipboard copies require a current frame.
 
 `remove_plot` releases an idle worker immediately. An active worker retires
 after its pending work finishes. Reusing the same slot before then shares
