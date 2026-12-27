@@ -6,7 +6,7 @@
 
 # Class: CanvasSession
 
-Defined in: [index.ts:2063](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2063)
+Defined in: [index.ts:2124](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2124)
 
 Main-thread interactive canvas session.
 
@@ -16,7 +16,7 @@ Main-thread interactive canvas session.
 
 > **new CanvasSession**(`module`, `rawSession`, `canvas`): `CanvasSession`
 
-Defined in: [index.ts:2073](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2073)
+Defined in: [index.ts:2138](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2138)
 
 #### Parameters
 
@@ -42,7 +42,7 @@ Defined in: [index.ts:2073](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > `readonly` **mode**: [`SessionMode`](../../shared/type-aliases/SessionMode.md) = `"main-thread"`
 
-Defined in: [index.ts:2064](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2064)
+Defined in: [index.ts:2125](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2125)
 
 ## Methods
 
@@ -50,7 +50,7 @@ Defined in: [index.ts:2064](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **\_pushCleanup**(`dispose`): `void`
 
-Defined in: [index.ts:2263](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2263)
+Defined in: [index.ts:2345](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2345)
 
 #### Parameters
 
@@ -68,7 +68,7 @@ Defined in: [index.ts:2263](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **destroy**(): `void`
 
-Defined in: [index.ts:2249](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2249)
+Defined in: [index.ts:2327](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2327)
 
 #### Returns
 
@@ -84,7 +84,7 @@ Use detach() to clear the plot, or dispose() to remove bindings.
 
 > **detach**(): `void`
 
-Defined in: [index.ts:2242](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2242)
+Defined in: [index.ts:2318](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2318)
 
 Remove the plot but keep input/resize bindings for a later setPlot().
 
@@ -98,7 +98,7 @@ Remove the plot but keep input/resize bindings for a later setPlot().
 
 > **dispose**(): `void`
 
-Defined in: [index.ts:2254](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2254)
+Defined in: [index.ts:2332](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2332)
 
 Remove event/resize bindings and release the attached plot and worker.
 
@@ -112,7 +112,7 @@ Remove event/resize bindings and release the attached plot and worker.
 
 > **exportPng**(): `Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
 
-Defined in: [index.ts:2225](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2225)
+Defined in: [index.ts:2301](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2301)
 
 #### Returns
 
@@ -124,7 +124,7 @@ Defined in: [index.ts:2225](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **exportSvg**(): `Promise`\<`string`\>
 
-Defined in: [index.ts:2233](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2233)
+Defined in: [index.ts:2309](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2309)
 
 #### Returns
 
@@ -136,7 +136,7 @@ Defined in: [index.ts:2233](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **hasPlot**(): `boolean`
 
-Defined in: [index.ts:2082](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2082)
+Defined in: [index.ts:2147](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2147)
 
 #### Returns
 
@@ -148,7 +148,7 @@ Defined in: [index.ts:2082](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **hitAt**(`x`, `y`): [`SeriesHit`](../../shared/interfaces/SeriesHit.md) \| `null`
 
-Defined in: [index.ts:2175](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2175)
+Defined in: [index.ts:2251](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2251)
 
 The series data point under a canvas pixel, or `null`.
 
@@ -172,7 +172,7 @@ The series data point under a canvas pixel, or `null`.
 
 > **legendEntryAt**(`x`, `y`): `number` \| `null`
 
-Defined in: [index.ts:2195](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2195)
+Defined in: [index.ts:2271](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2271)
 
 The index of the series behind a legend entry at a canvas pixel, or `null`.
 
@@ -196,7 +196,7 @@ The index of the series behind a legend entry at a canvas pixel, or `null`.
 
 > **pointerDown**(`x`, `y`, `button`): `void`
 
-Defined in: [index.ts:2144](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2144)
+Defined in: [index.ts:2220](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2220)
 
 #### Parameters
 
@@ -222,7 +222,7 @@ Defined in: [index.ts:2144](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **pointerLeave**(): `void`
 
-Defined in: [index.ts:2162](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2162)
+Defined in: [index.ts:2238](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2238)
 
 #### Returns
 
@@ -234,7 +234,7 @@ Defined in: [index.ts:2162](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **pointerMove**(`x`, `y`): `void`
 
-Defined in: [index.ts:2150](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2150)
+Defined in: [index.ts:2226](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2226)
 
 #### Parameters
 
@@ -256,7 +256,7 @@ Defined in: [index.ts:2150](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **pointerUp**(`x`, `y`, `button`): `void`
 
-Defined in: [index.ts:2156](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2156)
+Defined in: [index.ts:2232](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2232)
 
 #### Parameters
 
@@ -282,7 +282,7 @@ Defined in: [index.ts:2156](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **render**(): `void`
 
-Defined in: [index.ts:2132](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2132)
+Defined in: [index.ts:2207](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2207)
 
 #### Returns
 
@@ -294,7 +294,7 @@ Defined in: [index.ts:2132](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **resetView**(): `void`
 
-Defined in: [index.ts:2138](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2138)
+Defined in: [index.ts:2214](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2214)
 
 #### Returns
 
@@ -306,7 +306,7 @@ Defined in: [index.ts:2138](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **resize**(`width?`, `height?`, `scaleFactor?`): `void`
 
-Defined in: [index.ts:2113](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2113)
+Defined in: [index.ts:2185](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2185)
 
 #### Parameters
 
@@ -332,7 +332,7 @@ Defined in: [index.ts:2113](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **seriesCount**(): `number`
 
-Defined in: [index.ts:2200](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2200)
+Defined in: [index.ts:2276](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2276)
 
 #### Returns
 
@@ -344,7 +344,7 @@ Defined in: [index.ts:2200](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **seriesLabel**(`seriesIndex`): `string` \| `null`
 
-Defined in: [index.ts:2204](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2204)
+Defined in: [index.ts:2280](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2280)
 
 #### Parameters
 
@@ -362,7 +362,7 @@ Defined in: [index.ts:2204](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **seriesVisible**(`seriesIndex`): `boolean`
 
-Defined in: [index.ts:2208](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2208)
+Defined in: [index.ts:2284](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2284)
 
 #### Parameters
 
@@ -380,7 +380,7 @@ Defined in: [index.ts:2208](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setBackendPreference**(`backendPreference`): `void`
 
-Defined in: [index.ts:2126](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2126)
+Defined in: [index.ts:2200](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2200)
 
 #### Parameters
 
@@ -398,7 +398,7 @@ Defined in: [index.ts:2126](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setPlot**(`plot`): `Promise`\<`void`\>
 
-Defined in: [index.ts:2102](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2102)
+Defined in: [index.ts:2167](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2167)
 
 #### Parameters
 
@@ -416,7 +416,7 @@ Defined in: [index.ts:2102](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **setSeriesVisible**(`seriesIndex`, `visible`): `boolean`
 
-Defined in: [index.ts:2217](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2217)
+Defined in: [index.ts:2293](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2293)
 
 Show or hide a series and re-render; the legend entry stays, dimmed.
 A grouped series toggles with its group. Returns `false` when the index
@@ -442,7 +442,7 @@ is out of range or no plot is attached.
 
 > **setTime**(`timeSeconds`): `void`
 
-Defined in: [index.ts:2122](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2122)
+Defined in: [index.ts:2196](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2196)
 
 #### Parameters
 
@@ -460,7 +460,7 @@ Defined in: [index.ts:2122](https://github.com/Ameyanagi/ruviz/blob/main/package
 
 > **wheel**(`deltaY`, `x`, `y`): `void`
 
-Defined in: [index.ts:2168](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2168)
+Defined in: [index.ts:2244](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2244)
 
 #### Parameters
 

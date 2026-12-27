@@ -8,7 +8,7 @@
 
 > **createCanvasSession**(`canvas`, `options?`): `Promise`\<[`CanvasSession`](../classes/CanvasSession.md)\>
 
-Defined in: [index.ts:2795](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2795)
+Defined in: [index.ts:2940](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L2940)
 
 Create an interactive main-thread canvas session.
 

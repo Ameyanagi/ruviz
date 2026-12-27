@@ -6,7 +6,7 @@
 
 # Class: SineSignal
 
-Defined in: [index.ts:901](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L901)
+Defined in: [index.ts:944](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L944)
 
 Procedural sine-wave signal for temporal playback in interactive sessions.
 
@@ -16,7 +16,7 @@ Procedural sine-wave signal for temporal playback in interactive sessions.
 
 > **new SineSignal**(`options`): `SineSignal`
 
-Defined in: [index.ts:905](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L905)
+Defined in: [index.ts:948](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L948)
 
 #### Parameters
 
@@ -34,7 +34,7 @@ Defined in: [index.ts:905](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > `readonly` **options**: [`NormalizedSineSignalOptions`](../../shared/interfaces/NormalizedSineSignalOptions.md)
 
-Defined in: [index.ts:902](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L902)
+Defined in: [index.ts:945](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L945)
 
 ## Accessors
 
@@ -44,7 +44,7 @@ Defined in: [index.ts:902](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > **get** **length**(): `number`
 
-Defined in: [index.ts:910](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L910)
+Defined in: [index.ts:953](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L953)
 
 ##### Returns
 
@@ -56,7 +56,7 @@ Defined in: [index.ts:910](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > **\_toRawSignal**(`module?`): `Promise`\<`SignalVecF64`\>
 
-Defined in: [index.ts:938](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L938)
+Defined in: [index.ts:981](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L981)
 
 #### Parameters
 
@@ -74,7 +74,7 @@ Defined in: [index.ts:938](https://github.com/Ameyanagi/ruviz/blob/main/packages
 
 > **valuesAt**(`timeSeconds`): `Float64Array`
 
-Defined in: [index.ts:914](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L914)
+Defined in: [index.ts:957](https://github.com/Ameyanagi/ruviz/blob/main/packages/ruviz/src/index.ts#L957)
 
 #### Parameters
 
