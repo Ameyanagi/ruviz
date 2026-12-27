@@ -1858,17 +1858,8 @@ mod tests {
             assert!(widget.worker.is_none());
         }
         values.set(vec![0.0, 3.0, 0.0]);
-        let (sent, received) = mpsc::channel();
-        widget.worker = Some(
-            RenderWorker::spawn("ruviz-egui-clipped-resume", move |requests| {
-                while let Ok(work) = requests.recv() {
-                    if sent.send(work).is_err() {
-                        break;
-                    }
-                }
-            })
-            .unwrap(),
-        );
+        let (worker, received) = RenderWorker::capture_requests();
+        widget.worker = Some(worker);
         run_widget_input(&mut widget, &context, vec![], true, true);
         assert!(
             received.try_recv().is_err(),
@@ -1876,7 +1867,7 @@ mod tests {
         );
         widget.completion_tx.send(pending).unwrap();
         run_widget_input(&mut widget, &context, vec![], true, true);
-        let work = received.recv_timeout(BACKGROUND_RENDER_TIMEOUT).unwrap();
+        let work = received.try_recv().unwrap();
         assert!(received.try_recv().is_err());
         let layers = work
             .request

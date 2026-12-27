@@ -1293,17 +1293,8 @@ mod tests {
         }
         widget.session.orbit(20.0, 10.0).unwrap();
         let latest_view = widget.session.view_stamp();
-        let (sent, received) = mpsc::channel();
-        widget.worker = Some(
-            RenderWorker::spawn("ruviz-egui-3d-clipped-resume", move |requests| {
-                while let Ok(work) = requests.recv() {
-                    if sent.send(work).is_err() {
-                        break;
-                    }
-                }
-            })
-            .unwrap(),
-        );
+        let (worker, received) = RenderWorker::capture_requests();
+        widget.worker = Some(worker);
         let _ = context.run_ui(egui::RawInput::default(), |ui| {
             widget.show(ui);
         });
@@ -1312,9 +1303,7 @@ mod tests {
         let _ = context.run_ui(egui::RawInput::default(), |ui| {
             widget.show(ui);
         });
-        let work = received
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .unwrap();
+        let work = received.try_recv().unwrap();
         assert_eq!(work.request.job.stamp().view(), latest_view);
         let image = Image::new(2, 1, vec![40, 80, 160, 255, 40, 80, 160, 255]);
         let pixels = color_image(&image).into();
@@ -1381,12 +1370,20 @@ mod tests {
             .unwrap();
         let context = egui::Context::default();
         widget.session.resize(96, 64, 1.0).unwrap();
+        let old_view = widget.session.view_stamp();
+        // Inspect the replacement without leaving a GPU render running at test exit.
+        let (worker, received) = RenderWorker::capture_requests();
+        widget.worker = Some(worker);
         let completed = scheduled_completion(&mut widget, &context);
         widget.completion_tx.send(completed).unwrap();
         let _ = context.run_ui(egui::RawInput::default(), |ui| {
             widget.show(ui);
         });
         assert!(widget.export_image().is_none());
+        let replacement = received.try_recv().unwrap().request.job.stamp().view();
+        assert!(!replacement.same_target(old_view));
+        assert_eq!(replacement, widget.session.view_stamp());
+        assert!(received.try_recv().is_err());
     }
 
     #[test]
@@ -1396,15 +1393,8 @@ mod tests {
         widget.session.resize(160, 120, 1.0).unwrap();
         // Return each request to the test for deterministic completion, even
         // in builds that normally select a GPU worker.
-        let (sent, received) = mpsc::channel();
-        widget.worker = Some(
-            RenderWorker::spawn("ruviz-egui-3d-zoom", move |requests| {
-                while let Ok(work) = requests.recv() {
-                    sent.send(work).unwrap();
-                }
-            })
-            .unwrap(),
-        );
+        let (worker, received) = RenderWorker::capture_requests();
+        widget.worker = Some(worker);
         let initial = widget.session.background_render_job().unwrap();
         widget.queue_render(initial, context.clone());
         for step in 0..4 {
@@ -1413,9 +1403,7 @@ mod tests {
                 let job = widget.session.background_render_job().unwrap();
                 widget.queue_render(job, context.clone());
             }
-            let work = received
-                .recv_timeout(std::time::Duration::from_secs(30))
-                .unwrap();
+            let work = received.try_recv().unwrap();
             let frame = work.request.job.render().unwrap();
             let displayed = frame.stamp.view();
             let pixels = color_image(&frame.image).into();
