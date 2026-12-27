@@ -433,15 +433,16 @@ mod imp {
     };
     use tiny_skia::{IntSize, Pixmap};
     use typst::{
-        Library, World, compile,
+        Library, LibraryExt, World, compile,
         diag::FileError,
-        foundations::{Bytes, Datetime},
-        layout::{Page, PagedDocument},
-        syntax::{FileId, Source, VirtualPath},
-        text::{Font, FontBook},
-        utils::LazyHash,
+        foundations::{Bytes, Datetime, Duration},
+        syntax::{FileId, Source},
+        text::{Font, FontBook, FontFlags},
+        utils::{LazyHash, Scalar},
     };
-    use typst_kit::fonts::{FontSearcher, FontSlot as SearcherFontSlot};
+    use typst_kit::fonts::FontStore;
+    use typst_layout::{Page, PagedDocument};
+    use typst_render::RenderOptions;
 
     const MAX_CACHE_ENTRIES: usize = 256;
     const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -487,26 +488,9 @@ mod imp {
         total_bytes: usize,
     }
 
-    #[derive(Debug)]
-    enum ContextFontSlot {
-        Searcher(SearcherFontSlot),
-        Registered(Font),
-    }
-
-    impl ContextFontSlot {
-        fn get(&self) -> Option<Font> {
-            match self {
-                Self::Searcher(slot) => slot.get(),
-                Self::Registered(font) => Some(font.clone()),
-            }
-        }
-    }
-
-    #[derive(Debug)]
     struct FontContext {
         generation: u64,
-        book: LazyHash<FontBook>,
-        fonts: Vec<ContextFontSlot>,
+        fonts: FontStore,
         sans_family: String,
         serif_family: String,
         mono_family: String,
@@ -514,30 +498,27 @@ mod imp {
         fantasy_family: String,
     }
 
-    #[derive(Debug)]
     struct TypstWorld<'a> {
-        library: &'static LazyHash<Library>,
-        book: &'a LazyHash<FontBook>,
-        fonts: &'a [ContextFontSlot],
-        main: FileId,
+        fonts: &'a FontStore,
         source: Source,
     }
 
     impl World for TypstWorld<'_> {
         fn library(&self) -> &LazyHash<Library> {
-            self.library
+            static LIB: OnceLock<LazyHash<Library>> = OnceLock::new();
+            LIB.get_or_init(|| LazyHash::new(Library::default()))
         }
 
         fn book(&self) -> &LazyHash<FontBook> {
-            self.book
+            self.fonts.book()
         }
 
         fn main(&self) -> FileId {
-            self.main
+            self.source.id()
         }
 
         fn source(&self, id: FileId) -> typst::diag::FileResult<Source> {
-            if id == self.main {
+            if id == self.main() {
                 Ok(self.source.clone())
             } else {
                 Err(FileError::NotFound(PathBuf::from("<memory>")))
@@ -549,17 +530,12 @@ mod imp {
         }
 
         fn font(&self, index: usize) -> Option<Font> {
-            self.fonts.get(index).and_then(ContextFontSlot::get)
+            self.fonts.font(index)
         }
 
-        fn today(&self, _offset: Option<i64>) -> Option<Datetime> {
+        fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {
             None
         }
-    }
-
-    fn library() -> &'static LazyHash<Library> {
-        static LIB: OnceLock<LazyHash<Library>> = OnceLock::new();
-        LIB.get_or_init(|| LazyHash::new(Library::default()))
     }
 
     fn font_context() -> Result<Arc<FontContext>> {
@@ -580,30 +556,21 @@ mod imp {
     }
 
     fn build_font_context(snapshot: font_registry::RegistrySnapshot) -> Result<FontContext> {
-        let mut searcher = FontSearcher::new();
-        #[cfg(target_arch = "wasm32")]
-        searcher.include_system_fonts(false);
-        let found = searcher.search();
-
-        let mut book = FontBook::new();
-        let mut fonts = Vec::new();
+        let mut fonts = FontStore::new();
         for registered in snapshot.fonts.iter() {
             let bytes = Bytes::new(registered.bytes.clone());
             for face in registered.faces.iter() {
                 if let Some(font) = Font::new(bytes.clone(), face.index) {
                     let mut info = font.info().clone();
                     info.family.clone_from(&face.family);
-                    book.push(info);
-                    fonts.push(ContextFontSlot::Registered(font));
+                    fonts.push((font, info));
                 }
             }
         }
-        for (index, slot) in found.fonts.into_iter().enumerate() {
-            if let Some(info) = found.book.info(index) {
-                book.push(info.clone());
-                fonts.push(ContextFontSlot::Searcher(slot));
-            }
-        }
+        #[cfg(not(target_arch = "wasm32"))]
+        fonts.extend(typst_kit::fonts::system());
+        fonts.extend(typst_kit::fonts::embedded());
+        let book = fonts.book();
 
         // Use the concrete generic families chosen by the plain renderer. This
         // also keeps platform-specific names and registration precedence aligned.
@@ -615,9 +582,9 @@ mod imp {
         let selected = |family: FontFamily, candidates: &[&str], fragment: &str, fallback: &str| {
             let cosmic_family = family.to_cosmic_family();
             let shared = system.db().family_name(&cosmic_family);
-            canonical_family_name(&book, shared)
+            canonical_family_name(book, shared)
                 .map(str::to_string)
-                .unwrap_or_else(|| select_family(&book, candidates, fragment, fallback))
+                .unwrap_or_else(|| select_family(book, candidates, fragment, fallback))
         };
         let sans_family = selected(
             FontFamily::SansSerif,
@@ -651,7 +618,6 @@ mod imp {
         );
         Ok(FontContext {
             generation: snapshot.generation,
-            book: LazyHash::new(book),
             fonts,
             sans_family,
             serif_family,
@@ -725,7 +691,7 @@ mod imp {
             FontFamily::SansSerif => font_ctx.sans_family.clone(),
             FontFamily::Cursive => font_ctx.cursive_family.clone(),
             FontFamily::Fantasy => font_ctx.fantasy_family.clone(),
-            FontFamily::Name(name) => canonical_family_name(&font_ctx.book, name)
+            FontFamily::Name(name) => canonical_family_name(font_ctx.fonts.book(), name)
                 .map(str::to_string)
                 .unwrap_or_else(|| {
                     fallback_family(font_ctx, inferred_generic_family_for_name(name)).to_string()
@@ -739,13 +705,13 @@ mod imp {
         options: &crate::render::TextOptions,
     ) -> String {
         if let FontFamily::Name(name) = family
-            && canonical_family_name(&font_ctx.book, name).is_none()
+            && canonical_family_name(font_ctx.fonts.book(), name).is_none()
             && let Some(fallback) = options
                 .fallback_families()
                 .iter()
                 .map(String::as_str)
                 .chain(options.language_fallbacks().iter().copied())
-                .find_map(|family| canonical_family_name(&font_ctx.book, family))
+                .find_map(|family| canonical_family_name(font_ctx.fonts.book(), family))
         {
             return fallback.to_string();
         }
@@ -966,7 +932,8 @@ mod imp {
                 .chain(options.fallback_families().iter().map(String::as_str))
                 .chain(options.language_fallbacks().iter().copied())
             {
-                let canonical = canonical_family_name(&font_ctx.book, family).unwrap_or(family);
+                let canonical =
+                    canonical_family_name(font_ctx.fonts.book(), family).unwrap_or(family);
                 let _ = write!(settings, "\"{}\",", escape_typst_string(canonical));
             }
             settings.push_str("))\n");
@@ -995,21 +962,16 @@ mod imp {
             let _ = writeln!(settings, "#set text(dir: {dir})");
         }
         if let Some(family) = options.math_font_family() {
-            let canonical = canonical_family_name(&font_ctx.book, family).ok_or_else(|| {
+            let book = font_ctx.fonts.book();
+            let canonical = canonical_family_name(book, family).ok_or_else(|| {
                 PlottingError::TypstError(format!(
                     "Math font `{family}` is unavailable; install or register an OpenType math font"
                 ))
             })?;
-            let is_math = font_ctx
-                .book
+            let is_math = book
                 .select_family(&canonical.to_lowercase())
-                .any(|index| {
-                    font_ctx
-                        .fonts
-                        .get(index)
-                        .and_then(ContextFontSlot::get)
-                        .is_some_and(|font| font.ttf().tables().math.is_some())
-                });
+                .filter_map(|index| book.info(index))
+                .any(|info| info.flags.contains(FontFlags::MATH));
             if !is_math {
                 return Err(PlottingError::TypstError(format!(
                     "Font `{family}` has no OpenType MATH table"
@@ -1106,14 +1068,9 @@ mod imp {
             font_family,
             options,
         )?;
-        let main = FileId::new_fake(VirtualPath::new("/main.typ"));
-        let source = Source::new(main, source_text);
         let world = TypstWorld {
-            library: library(),
-            book: &font_ctx.book,
             fonts: &font_ctx.fonts,
-            main,
-            source,
+            source: Source::detached(source_text),
         };
 
         let warned = compile::<PagedDocument>(&world);
@@ -1132,18 +1089,28 @@ mod imp {
         })?;
 
         if options.requires_all_glyphs() {
-            for page in &document.pages {
+            for page in document.pages() {
                 validate_frame_glyphs(&page.frame)?;
             }
         }
 
-        document.pages.first().cloned().ok_or_else(|| {
+        document.pages().first().cloned().ok_or_else(|| {
             PlottingError::TypstError(format!(
                 "{} failed: Typst produced no pages; snippet=`{}`",
                 operation,
                 snippet_excerpt(snippet)
             ))
         })
+    }
+
+    fn render_page(page: &Page, pixel_per_pt: f64) -> Pixmap {
+        typst_render::render(
+            page,
+            &RenderOptions {
+                pixel_per_pt: Scalar::new(pixel_per_pt),
+                ..Default::default()
+            },
+        )
     }
 
     pub fn render_raster(
@@ -1261,23 +1228,15 @@ mod imp {
         let expected_height = logical_height.ceil().max(1.0) as u32;
         validate_raster_size(expected_width, expected_height, operation)?;
 
-        let rendered_pixmap = typst_render::render(&page, 1.0);
-        let pixel_width = rendered_pixmap.width();
-        let pixel_height = rendered_pixmap.height();
+        let pixmap = render_page(&page, 1.0);
+        let pixel_width = pixmap.width();
+        let pixel_height = pixmap.height();
         validate_raster_size(pixel_width, pixel_height, operation)?;
-        let size = IntSize::from_wh(pixel_width, pixel_height).ok_or_else(|| {
-            PlottingError::RenderError("Typst raster output has invalid dimensions".to_string())
-        })?;
-        let pixmap = Pixmap::from_vec(rendered_pixmap.data().to_vec(), size).ok_or_else(|| {
-            PlottingError::RenderError("Failed to convert Typst raster output".to_string())
-        })?;
-        let pixels = pixmap.data().to_vec();
-        let pixel_bytes = pixels.len();
+        let pixel_bytes = pixmap.data().len();
+        let pixels = (pixel_bytes <= MAX_CACHE_BYTES).then(|| pixmap.data().to_vec());
         let mut cache = lock_cache()?;
         if synchronize_cache_generation(&mut cache, font_ctx.generation) {
-            if pixel_bytes > MAX_CACHE_BYTES {
-                remove_cached_value(&mut cache, &key);
-            } else {
+            if let Some(pixels) = pixels {
                 insert_cached_value(
                     &mut cache,
                     key,
@@ -1289,6 +1248,8 @@ mod imp {
                         logical_height,
                     },
                 );
+            } else {
+                remove_cached_value(&mut cache, &key);
             }
         }
 
@@ -1389,7 +1350,7 @@ mod imp {
             options,
             operation,
         )?;
-        let raw_svg = typst_svg::svg(&page);
+        let raw_svg = typst_svg::svg(&page, &Default::default());
         let size = page.frame.size();
         let width = size.x.to_pt() as f32;
         let height = size.y.to_pt() as f32;
@@ -1700,17 +1661,10 @@ mod imp {
             )
             .unwrap_err();
             assert!(error.to_string().contains("MATH table"), "{error}");
-            let family = ctx
-                .fonts
-                .iter()
-                .filter_map(ContextFontSlot::get)
-                .find(|font| font.info().family == "New Computer Modern Math")
-                .expect("bundled math font")
-                .info()
-                .family
-                .clone();
+            let family = canonical_family_name(ctx.fonts.book(), "New Computer Modern Math")
+                .expect("bundled math font");
             let valid = crate::render::TextOptions::new()
-                .math_font(&family)
+                .math_font(family)
                 .require_all_glyphs(true);
             let rendered = render_svg_with_options(
                 "$q (Å^(-1))$",
@@ -1805,7 +1759,7 @@ mod imp {
                         "angstrom regression",
                     )
                     .unwrap();
-                    let raster = typst_render::render(&page, 4.0);
+                    let raster = render_page(&page, 4.0);
 
                     // Render the same positioned glyphs on a larger canvas. Ink
                     // outside the original page would be lost in PNG and SVG.
@@ -1814,22 +1768,35 @@ mod imp {
                     padded.frame.translate(Point::new(padding, padding));
                     padded.frame.size_mut().x += 2.0 * padding;
                     padded.frame.size_mut().y += 2.0 * padding;
-                    let reference = typst_render::render(&padded, 4.0);
-                    let ink = |pixels: &[u8]| -> u64 {
-                        pixels
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .map(|pixel| pixel[3] as u64)
-                            .sum()
-                    };
-                    let expected = ink(reference.data());
-                    let actual = ink(raster.data());
-                    // Allow 0.2% for rasterization rounding after translation.
+                    let reference = render_page(&padded, 4.0);
+                    // Translation can change antialiasing inside the glyph. Measure
+                    // the ink outside the original crop in the padded render itself.
+                    let inset = (padding.to_pt() * 4.0) as usize;
+                    let xs = inset..inset + raster.width() as usize;
+                    let ys = inset..inset + raster.height() as usize;
+                    let mut total = 0_u64;
+                    let mut outside = 0_u64;
+                    for (y, row) in reference
+                        .pixels()
+                        .chunks_exact(reference.width() as usize)
+                        .enumerate()
+                    {
+                        for (x, pixel) in row.iter().enumerate() {
+                            let alpha = u64::from(pixel.alpha());
+                            total += alpha;
+                            if !xs.contains(&x) || !ys.contains(&y) {
+                                outside += alpha;
+                            }
+                        }
+                    }
+                    let actual: u64 = raster.pixels().iter().map(|p| u64::from(p.alpha())).sum();
+                    // Allow 0.2% for rounding at the page edge.
                     assert!(
-                        actual.abs_diff(expected) <= expected / 500,
+                        total > 0
+                            && outside <= total / 500
+                            && total.saturating_sub(actual) <= total / 500,
                         "Typst clipped {snippet:?} at {rotation} degrees: \
-                         rendered ink {actual}, unclipped ink {expected}"
+                         rendered ink {actual}, unclipped ink {total}, outside crop {outside}"
                     );
                 }
             }
@@ -1874,8 +1841,8 @@ mod imp {
                 "initial registry test",
             )
             .unwrap();
-            assert!(!typst_svg::svg(&page).is_empty());
-            assert!(!typst_render::render(&page, 1.0).data().is_empty());
+            assert!(!typst_svg::svg(&page, &Default::default()).is_empty());
+            assert!(!render_page(&page, 1.0).data().is_empty());
         }
 
         #[test]
@@ -1897,21 +1864,21 @@ mod imp {
                 fonts: vec![font].into(),
             })
             .unwrap();
-            let selected = font_ctx
-                .book
+            let book = font_ctx.fonts.book();
+            let selected = book
                 .select_family(&canonical.to_lowercase())
                 .next()
                 .expect("canonical registry family should select the registered face");
 
-            assert_eq!(font_ctx.book.info(selected).unwrap().family, canonical);
-            assert!(matches!(
-                font_ctx.fonts[selected],
-                ContextFontSlot::Registered(_)
-            ));
+            assert_eq!(book.info(selected).unwrap().family, canonical);
+            assert_eq!(
+                font_ctx.fonts.font(selected).unwrap().info().family,
+                typst_family
+            );
             assert_eq!(
                 resolve_typst_font_family(
                     &font_ctx,
-                    &FontFamily::Name(font_ctx.book.info(selected).unwrap().family.clone())
+                    &FontFamily::Name(book.info(selected).unwrap().family.clone())
                 ),
                 canonical
             );
@@ -2028,7 +1995,8 @@ mod imp {
         fn named_family_resolution_is_case_insensitive_and_canonical() {
             let font_ctx = font_context().unwrap();
             let canonical = font_ctx
-                .book
+                .fonts
+                .book()
                 .families()
                 .next()
                 .map(|(family, _)| family.to_string())
