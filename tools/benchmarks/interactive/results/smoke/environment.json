@@ -1,13 +1,13 @@
 {
-  "capturedAt": "2026-04-10T23:19:51Z",
-  "os": "macOS-26.4-arm64-arm-64bit",
+  "capturedAt": "2026-12-27T10:45:50Z",
+  "os": "macOS-27.0.1-arm64-arm-64bit",
   "machine": "arm64",
   "processor": "arm",
   "cpuCount": 10,
-  "rustVersion": "rustc 1.94.1 (e408947bf 2026-03-25)",
-  "bunVersion": "1.3.5",
-  "gitCommit": "a99782b24f5933046dc97a9d64538be26a815c27",
-  "gitBranch": "interactive-wasm-bench-cache",
+  "rustVersion": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "bunVersion": "1.5.0",
+  "gitCommit": "dc206db7315dd5714fb84f100fb083e8121c3003",
+  "gitBranch": "main",
   "gitDirty": true,
   "manifest": {
     "version": 1,
@@ -90,12 +90,12 @@
   },
   "runtimes": {
     "rust": {
-      "rustVersion": "rustc 1.94.1 (e408947bf 2026-03-25)",
-      "ruvizVersion": "0.4.10",
+      "rustVersion": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "ruvizVersion": "0.16.0",
       "buildProfile": "release"
     },
     "wasm": {
-      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/147.0.7727.15 Safari/537.36",
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
       "platform": "MacIntel",
       "hardwareConcurrency": 10,
       "deviceMemory": 32,
@@ -107,7 +107,7 @@
         "defaultBrowserFontRegistered": true,
         "gpuCanvasFastPathAvailable": false
       },
-      "browserVersion": "147.0.7727.15",
+      "browserVersion": "161.0.8219.4",
       "baseUrl": "http://127.0.0.1:4173"
     }
   }

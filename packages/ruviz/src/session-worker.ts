@@ -91,8 +91,14 @@ self.onmessage = async (event: MessageEvent<WorkerEnvelope>) => {
       }
       case "setPlot": {
         const currentSession = getSession();
-        const snapshot = (payload as { snapshot: PlotSnapshot }).snapshot;
-        currentSession.set_plot(buildRawPlotFromSnapshot(snapshot, module));
+        const { snapshot, keepView } = payload as { snapshot: PlotSnapshot; keepView: boolean };
+        const plot = buildRawPlotFromSnapshot(snapshot, module);
+        try {
+          if (keepView) currentSession.set_plot_keep_view(plot);
+          else currentSession.set_plot(plot);
+        } finally {
+          plot.free();
+        }
         postResponse("ack", requestId);
         return;
       }

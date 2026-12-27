@@ -24,28 +24,19 @@ import {
   type AxisScaleName,
   type AxisScaleSnapshot,
   type BackendPreference,
-  type BarSeriesSnapshot,
-  type BarOrientationName,
   type BarSeriesStyle,
   type BoxplotSeriesStyle,
   type CanvasSessionOptions,
-  type BoxplotSeriesSnapshot,
-  type CommonSeriesStyle,
   type ContourSeriesSnapshot,
   type ContourSeriesStyle,
   type EcdfSeriesSnapshot,
-  type ErrorBarsSeriesSnapshot,
-  type ErrorBarsXYSeriesSnapshot,
   type FigureOptions,
   type HeatmapSeriesSnapshot,
-  type HistogramSeriesSnapshot,
   type HistogramSeriesStyle,
   type KdeSeriesSnapshot,
   type KdeSeriesStyle,
   type LegendPositionName,
   type LineSeriesStyle,
-  type LineStyleName,
-  type MarkerName,
   type NumericReactiveSourceSnapshot,
   type NormalizedSineSignalOptions,
   type NumericArray,
@@ -64,7 +55,6 @@ import {
   type SeriesStyleSnapshot,
   type SessionMode,
   type SineSignalOptions,
-  type StaticSourceSnapshot,
   type StrokedSeriesStyle,
   type TextAnnotationStyle,
   type ViolinSeriesSnapshot,
@@ -356,17 +346,22 @@ function readBooleanProperty(record: unknown, snakeName: string, camelName: stri
 
 async function ensureRawModule(): Promise<RawModule> {
   if (!rawModulePromise) {
-    rawModulePromise = initRaw().then(() => {
-      try {
-        raw.register_default_browser_fonts_js();
-      } catch {
-        // A build without the embedded-font feature has no default face until
-        // registerFont() supplies one — which needs this module first. Every
-        // render entry point re-checks and reports the actionable error, so
-        // module init must not fail here.
-      }
-      return raw;
-    });
+    rawModulePromise = initRaw()
+      .then(() => {
+        try {
+          raw.register_default_browser_fonts_js();
+        } catch {
+          // A build without the embedded-font feature has no default face until
+          // registerFont() supplies one — which needs this module first. Every
+          // render entry point re-checks and reports the actionable error, so
+          // module init must not fail here.
+        }
+        return raw;
+      })
+      .catch((error) => {
+        rawModulePromise = null;
+        throw error;
+      });
   }
 
   return rawModulePromise;
@@ -396,18 +391,24 @@ function normalizeWorkerSessionOptions(
   };
 }
 
-function getCanvasMetrics(canvas: HTMLCanvasElement): {
+interface CanvasMetrics {
   width: number;
   height: number;
   scaleFactor: number;
-  rect: DOMRect;
-} {
+}
+
+function getCanvasMetrics(canvas: HTMLCanvasElement): CanvasMetrics {
   const rect = canvas.getBoundingClientRect();
   const scaleFactor = window.devicePixelRatio || 1;
   const width = Math.max(1, Math.round(rect.width * scaleFactor));
   const height = Math.max(1, Math.round(rect.height * scaleFactor));
+  return { width, height, scaleFactor };
+}
 
-  return { width, height, scaleFactor, rect };
+function sameMetrics(a: CanvasMetrics | null, b: CanvasMetrics): boolean {
+  return (
+    a?.width === b.width && a.height === b.height && Math.abs(a.scaleFactor - b.scaleFactor) < 1e-6
+  );
 }
 
 function pointerPosition(
@@ -424,90 +425,120 @@ function pointerPosition(
   };
 }
 
-function installCanvasResize(
+function bindCanvas(
+  session: CanvasSession | WorkerSession,
   canvas: HTMLCanvasElement,
-  onResize: (width: number, height: number, scaleFactor: number) => void,
+  options: NormalizedCanvasSessionOptions,
+): void {
+  if (options.autoResize) {
+    const sync = () => session.resize();
+    const observer = new ResizeObserver(sync);
+    session._pushCleanup(() => {
+      observer.disconnect();
+      window.removeEventListener("resize", sync);
+    });
+    observer.observe(canvas);
+    window.addEventListener("resize", sync);
+  }
+
+  if (options.bindInput) session._pushCleanup(attachCanvasEvents(canvas, session));
+}
+
+function attachCanvasEvents(
+  canvas: HTMLCanvasElement,
+  handlers: CanvasSession | WorkerSession,
 ): () => void {
-  let lastWidth = 0;
-  let lastHeight = 0;
-  let lastScaleFactor = 0;
+  let activePointer: number | null = null;
+  let pendingMove: PointerEvent | null = null;
+  let pendingWheel: { x: number; y: number; delta: number } | null = null;
+  let frame: number | null = null;
 
-  const sync = () => {
-    const { width, height, scaleFactor } = getCanvasMetrics(canvas);
+  const cancelInput = () => {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    pendingMove = null;
+    pendingWheel = null;
+  };
 
-    if (
-      width === lastWidth &&
-      height === lastHeight &&
-      Math.abs(scaleFactor - lastScaleFactor) < 1e-6
-    ) {
-      return;
+  const flushInput = () => {
+    const move = pendingMove;
+    const wheel = pendingWheel;
+    cancelInput();
+    if (move) {
+      const point = pointerPosition(canvas, move);
+      handlers.pointerMove(point.x, point.y);
     }
-
-    lastWidth = width;
-    lastHeight = height;
-    lastScaleFactor = scaleFactor;
-    onResize(width, height, scaleFactor);
+    if (wheel && wheel.delta !== 0) handlers.wheel(wheel.delta, wheel.x, wheel.y);
   };
 
-  sync();
-
-  const observer = new ResizeObserver(sync);
-  observer.observe(canvas);
-  window.addEventListener("resize", sync);
-
-  return () => {
-    observer.disconnect();
-    window.removeEventListener("resize", sync);
+  const releasePointer = () => {
+    const id = activePointer;
+    activePointer = null;
+    if (id !== null && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   };
-}
 
-interface InputHandlers {
-  pointerDown: (x: number, y: number, button: number) => void;
-  pointerMove: (x: number, y: number) => void;
-  pointerUp: (x: number, y: number, button: number) => void;
-  pointerLeave: () => void;
-  wheel: (deltaY: number, x: number, y: number) => void;
-}
-
-function attachCanvasEvents(canvas: HTMLCanvasElement, handlers: InputHandlers): () => void {
   const onContextMenu = (event: MouseEvent) => {
     event.preventDefault();
   };
 
   const onPointerDown = (event: PointerEvent) => {
+    if (activePointer !== null) return;
+    flushInput();
     const point = pointerPosition(canvas, event);
     canvas.setPointerCapture(event.pointerId);
+    activePointer = event.pointerId;
     handlers.pointerDown(point.x, point.y, event.button);
   };
 
   const onPointerMove = (event: PointerEvent) => {
-    const point = pointerPosition(canvas, event);
-    handlers.pointerMove(point.x, point.y);
+    if (activePointer !== null && event.pointerId !== activePointer) return;
+    if (pendingWheel) flushInput();
+    pendingMove = event;
+    frame ??= requestAnimationFrame(flushInput);
   };
 
   const onPointerUp = (event: PointerEvent) => {
+    if (event.pointerId !== activePointer) return;
     const point = pointerPosition(canvas, event);
-    if (canvas.hasPointerCapture(event.pointerId)) {
-      canvas.releasePointerCapture(event.pointerId);
+    try {
+      flushInput();
+    } finally {
+      releasePointer();
+      handlers.pointerUp(point.x, point.y, event.button);
     }
-    handlers.pointerUp(point.x, point.y, event.button);
   };
 
   const onPointerCancel = (event: PointerEvent) => {
-    if (canvas.hasPointerCapture(event.pointerId)) {
-      canvas.releasePointerCapture(event.pointerId);
-    }
+    if (event.pointerId !== activePointer) return;
+    cancelInput();
+    releasePointer();
     handlers.pointerLeave();
   };
 
   const onPointerLeave = () => {
+    if (activePointer !== null) return;
+    pendingMove = null;
+    flushInput();
     handlers.pointerLeave();
   };
 
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
-    const point = pointerPosition(canvas, event);
-    handlers.wheel(event.deltaY, point.x, point.y);
+    const { x, y } = pointerPosition(canvas, event);
+    // Opposite deltas may not cancel at a zoom limit. The raw session
+    // also clamps each wheel command to ten 120-unit steps.
+    if (
+      pendingWheel &&
+      (pendingWheel.x !== x ||
+        pendingWheel.y !== y ||
+        pendingWheel.delta * event.deltaY < 0 ||
+        Math.abs(pendingWheel.delta + event.deltaY) > 1200)
+    ) {
+      flushInput();
+    }
+    pendingWheel ??= { x, y, delta: 0 };
+    pendingWheel.delta += event.deltaY;
+    frame ??= requestAnimationFrame(flushInput);
   };
 
   canvas.addEventListener("contextmenu", onContextMenu);
@@ -515,6 +546,7 @@ function attachCanvasEvents(canvas: HTMLCanvasElement, handlers: InputHandlers):
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("pointercancel", onPointerCancel);
+  canvas.addEventListener("lostpointercapture", onPointerCancel);
   canvas.addEventListener("pointerleave", onPointerLeave);
   canvas.addEventListener("wheel", onWheel, { passive: false });
 
@@ -524,8 +556,11 @@ function attachCanvasEvents(canvas: HTMLCanvasElement, handlers: InputHandlers):
     canvas.removeEventListener("pointermove", onPointerMove);
     canvas.removeEventListener("pointerup", onPointerUp);
     canvas.removeEventListener("pointercancel", onPointerCancel);
+    canvas.removeEventListener("lostpointercapture", onPointerCancel);
     canvas.removeEventListener("pointerleave", onPointerLeave);
     canvas.removeEventListener("wheel", onWheel);
+    cancelInput();
+    releasePointer();
   };
 }
 
@@ -582,17 +617,6 @@ function normalizeYSource(source: NumericArray | ObservableSeries | SineSignal):
   }
 
   return { kind: "static", values: toNumberArray(source) };
-}
-
-async function ephemeralObservable(
-  module: RawModule,
-  source: NumericReactiveSourceDefinition,
-): Promise<RawObservableVecF64> {
-  if (source.kind === "observable") {
-    return source.source._toRawObservable(module);
-  }
-
-  return new module.ObservableVecF64(Float64Array.from(source.values));
 }
 
 /** Copy the plot-level settings, keeping keys this build does not name. */
@@ -675,180 +699,200 @@ function normalizeSeriesStyle<T extends SeriesStyleSnapshot>(style: T | undefine
 
 async function buildRawPlotFromState(state: PlotState, module: RawModule): Promise<RawJsPlot> {
   const rawPlot = new module.JsPlot();
-  applySnapshotMetadata(rawPlot, state);
-
-  for (const series of state.series) {
-    switch (series.kind) {
-      case "line":
-      case "scatter": {
-        if (series.y.kind === "sine-signal") {
-          const signal = await series.y.source._toRawSignal(module);
-          const xValues =
-            series.x.kind === "observable"
-              ? Float64Array.from(series.x.source.snapshotValues())
-              : Float64Array.from(series.x.values);
-
-          if (series.kind === "line") {
-            rawPlot.line_signal(xValues, signal, series.style);
-          } else {
-            rawPlot.scatter_signal(xValues, signal, series.style);
-          }
-          break;
-        }
-
-        if (series.x.kind === "observable" || series.y.kind === "observable") {
-          const xObservable = await ephemeralObservable(module, series.x);
-          const yObservable = await ephemeralObservable(module, series.y);
-
-          if (series.kind === "line") {
-            rawPlot.line_observable(xObservable, yObservable, series.style);
-          } else {
-            rawPlot.scatter_observable(xObservable, yObservable, series.style);
-          }
-          break;
-        }
-
-        const xValues = Float64Array.from(series.x.values);
-        const yValues = Float64Array.from(series.y.values);
-
-        if (series.kind === "line") {
-          rawPlot.line(xValues, yValues, series.style);
-        } else {
-          rawPlot.scatter(xValues, yValues, series.style);
-        }
-        break;
-      }
-      case "bar": {
-        if (series.values.kind === "observable") {
-          rawPlot.bar_observable(
-            series.categories,
-            await ephemeralObservable(module, series.values),
-            series.style,
-          );
-        } else {
-          rawPlot.bar(series.categories, Float64Array.from(series.values.values), series.style);
-        }
-        break;
-      }
-      case "histogram": {
-        if (series.data.kind === "observable") {
-          rawPlot.histogram_observable(
-            await ephemeralObservable(module, series.data),
-            series.style,
-          );
-        } else {
-          rawPlot.histogram(Float64Array.from(series.data.values), series.style);
-        }
-        break;
-      }
-      case "boxplot": {
-        if (series.data.kind === "observable") {
-          rawPlot.boxplot_observable(await ephemeralObservable(module, series.data), series.style);
-        } else {
-          rawPlot.boxplot(Float64Array.from(series.data.values), series.style);
-        }
-        break;
-      }
-      case "heatmap":
-        rawPlot.heatmap(Float64Array.from(series.values), series.rows, series.cols);
-        break;
-      case "error-bars": {
-        if (
-          series.x.kind === "observable" ||
-          series.y.kind === "observable" ||
-          series.yErrors.kind === "observable"
-        ) {
-          rawPlot.error_bars_observable(
-            await ephemeralObservable(module, series.x),
-            await ephemeralObservable(module, series.y),
-            await ephemeralObservable(module, series.yErrors),
-            series.style,
-          );
-        } else {
-          rawPlot.error_bars(
-            Float64Array.from(series.x.values),
-            Float64Array.from(series.y.values),
-            Float64Array.from(series.yErrors.values),
-            series.style,
-          );
-        }
-        break;
-      }
-      case "error-bars-xy": {
-        if (
-          series.x.kind === "observable" ||
-          series.y.kind === "observable" ||
-          series.xErrors.kind === "observable" ||
-          series.yErrors.kind === "observable"
-        ) {
-          rawPlot.error_bars_xy_observable(
-            await ephemeralObservable(module, series.x),
-            await ephemeralObservable(module, series.y),
-            await ephemeralObservable(module, series.xErrors),
-            await ephemeralObservable(module, series.yErrors),
-            series.style,
-          );
-        } else {
-          rawPlot.error_bars_xy(
-            Float64Array.from(series.x.values),
-            Float64Array.from(series.y.values),
-            Float64Array.from(series.xErrors.values),
-            Float64Array.from(series.yErrors.values),
-            series.style,
-          );
-        }
-        break;
-      }
-      case "kde":
-        rawPlot.kde(Float64Array.from(series.data), series.style);
-        break;
-      case "ecdf":
-        rawPlot.ecdf(Float64Array.from(series.data), series.style);
-        break;
-      case "contour":
-        rawPlot.contour(
-          Float64Array.from(series.x),
-          Float64Array.from(series.y),
-          Float64Array.from(series.z),
-          series.style,
-        );
-        break;
-      case "pie":
-        if (series.labels && series.labels.length > 0) {
-          rawPlot.pie_with_labels(Float64Array.from(series.values), series.labels);
-        } else {
-          rawPlot.pie(Float64Array.from(series.values));
-        }
-        break;
-      case "radar": {
-        const flattened: number[] = [];
-        const names: string[] = [];
-        for (const item of series.series) {
-          flattened.push(...item.values);
-          names.push(item.name ?? "");
-        }
-        rawPlot.radar(series.labels, names, Float64Array.from(flattened));
-        break;
-      }
-      case "violin":
-        rawPlot.violin(Float64Array.from(series.data), series.style);
-        break;
-      case "polar-line":
-        rawPlot.polar_line(
-          Float64Array.from(series.r),
-          Float64Array.from(series.theta),
-          series.style,
-        );
-        break;
+  const temporary: RawObservableVecF64[] = [];
+  const observable = (source: NumericReactiveSourceDefinition) => {
+    if (source.kind === "observable") {
+      return source.source._toRawObservable(module);
     }
-  }
+    const handle = new module.ObservableVecF64(Float64Array.from(source.values));
+    temporary.push(handle);
+    return handle;
+  };
+  try {
+    applySnapshotMetadata(rawPlot, state);
 
-  return rawPlot;
+    for (const series of state.series) {
+      switch (series.kind) {
+        case "line":
+        case "scatter": {
+          if (series.y.kind === "sine-signal") {
+            const signal = await series.y.source._toRawSignal(module);
+            const xValues =
+              series.x.kind === "observable"
+                ? Float64Array.from(series.x.source.snapshotValues())
+                : Float64Array.from(series.x.values);
+
+            if (series.kind === "line") {
+              rawPlot.line_signal(xValues, signal, series.style);
+            } else {
+              rawPlot.scatter_signal(xValues, signal, series.style);
+            }
+            break;
+          }
+
+          if (series.x.kind === "observable" || series.y.kind === "observable") {
+            const xObservable = await observable(series.x);
+            const yObservable = await observable(series.y);
+
+            if (series.kind === "line") {
+              rawPlot.line_observable(xObservable, yObservable, series.style);
+            } else {
+              rawPlot.scatter_observable(xObservable, yObservable, series.style);
+            }
+            break;
+          }
+
+          const xValues = Float64Array.from(series.x.values);
+          const yValues = Float64Array.from(series.y.values);
+
+          if (series.kind === "line") {
+            rawPlot.line(xValues, yValues, series.style);
+          } else {
+            rawPlot.scatter(xValues, yValues, series.style);
+          }
+          break;
+        }
+        case "bar": {
+          if (series.values.kind === "observable") {
+            rawPlot.bar_observable(
+              series.categories,
+              await observable(series.values),
+              series.style,
+            );
+          } else {
+            rawPlot.bar(series.categories, Float64Array.from(series.values.values), series.style);
+          }
+          break;
+        }
+        case "histogram": {
+          if (series.data.kind === "observable") {
+            rawPlot.histogram_observable(await observable(series.data), series.style);
+          } else {
+            rawPlot.histogram(Float64Array.from(series.data.values), series.style);
+          }
+          break;
+        }
+        case "boxplot": {
+          if (series.data.kind === "observable") {
+            rawPlot.boxplot_observable(await observable(series.data), series.style);
+          } else {
+            rawPlot.boxplot(Float64Array.from(series.data.values), series.style);
+          }
+          break;
+        }
+        case "heatmap":
+          rawPlot.heatmap(Float64Array.from(series.values), series.rows, series.cols);
+          break;
+        case "error-bars": {
+          if (
+            series.x.kind === "observable" ||
+            series.y.kind === "observable" ||
+            series.yErrors.kind === "observable"
+          ) {
+            rawPlot.error_bars_observable(
+              await observable(series.x),
+              await observable(series.y),
+              await observable(series.yErrors),
+              series.style,
+            );
+          } else {
+            rawPlot.error_bars(
+              Float64Array.from(series.x.values),
+              Float64Array.from(series.y.values),
+              Float64Array.from(series.yErrors.values),
+              series.style,
+            );
+          }
+          break;
+        }
+        case "error-bars-xy": {
+          if (
+            series.x.kind === "observable" ||
+            series.y.kind === "observable" ||
+            series.xErrors.kind === "observable" ||
+            series.yErrors.kind === "observable"
+          ) {
+            rawPlot.error_bars_xy_observable(
+              await observable(series.x),
+              await observable(series.y),
+              await observable(series.xErrors),
+              await observable(series.yErrors),
+              series.style,
+            );
+          } else {
+            rawPlot.error_bars_xy(
+              Float64Array.from(series.x.values),
+              Float64Array.from(series.y.values),
+              Float64Array.from(series.xErrors.values),
+              Float64Array.from(series.yErrors.values),
+              series.style,
+            );
+          }
+          break;
+        }
+        case "kde":
+          rawPlot.kde(Float64Array.from(series.data), series.style);
+          break;
+        case "ecdf":
+          rawPlot.ecdf(Float64Array.from(series.data), series.style);
+          break;
+        case "contour":
+          rawPlot.contour(
+            Float64Array.from(series.x),
+            Float64Array.from(series.y),
+            Float64Array.from(series.z),
+            series.style,
+          );
+          break;
+        case "pie":
+          if (series.labels && series.labels.length > 0) {
+            rawPlot.pie_with_labels(Float64Array.from(series.values), series.labels);
+          } else {
+            rawPlot.pie(Float64Array.from(series.values));
+          }
+          break;
+        case "radar": {
+          const flattened: number[] = [];
+          const names: string[] = [];
+          for (const item of series.series) {
+            flattened.push(...item.values);
+            names.push(item.name ?? "");
+          }
+          rawPlot.radar(series.labels, names, Float64Array.from(flattened));
+          break;
+        }
+        case "violin":
+          rawPlot.violin(Float64Array.from(series.data), series.style);
+          break;
+        case "polar-line":
+          rawPlot.polar_line(
+            Float64Array.from(series.r),
+            Float64Array.from(series.theta),
+            series.style,
+          );
+          break;
+      }
+    }
+
+    return rawPlot;
+  } catch (error) {
+    rawPlot.free();
+    throw error;
+  } finally {
+    for (const handle of temporary) handle.free();
+  }
 }
 
 /** Mutable numeric data source for reactive plot updates. */
 export class ObservableSeries {
   #values: number[];
+  #version = 0;
+
+  /** @internal */
+  _version(): number {
+    return this.#version;
+  }
+
   #rawHandle: RawObservableVecF64 | null;
 
   constructor(values: NumericArray) {
@@ -862,11 +906,9 @@ export class ObservableSeries {
 
   replace(values: NumericArray): void {
     const nextValues = toNumberArray(values);
+    this.#rawHandle?.replace(Float64Array.from(nextValues));
     this.#values = nextValues;
-
-    if (this.#rawHandle) {
-      this.#rawHandle.replace(Float64Array.from(nextValues));
-    }
+    this.#version++;
   }
 
   setAt(index: number, value: number): void {
@@ -874,8 +916,9 @@ export class ObservableSeries {
       throw new RangeError("observable index is out of bounds");
     }
 
-    this.#values[index] = value;
     this.#rawHandle?.set_at(index, value);
+    this.#values[index] = value;
+    this.#version++;
   }
 
   values(): Float64Array {
@@ -1009,8 +1052,9 @@ export class PlotBuilder {
   #revision: number;
   #rawPlotCache: {
     module: RawModule;
-    revision: number;
-    rawPlot: RawJsPlot;
+    ready: Promise<RawJsPlot>;
+    readers: number;
+    handle?: RawJsPlot;
   } | null;
   #pngCache: {
     revision: number;
@@ -1830,10 +1874,9 @@ export class PlotBuilder {
   }
 
   dispose(): void {
-    if (this.#rawPlotCache) {
-      this.#rawPlotCache.rawPlot.free();
-      this.#rawPlotCache = null;
-    }
+    const cache = this.#rawPlotCache;
+    this.#rawPlotCache = null;
+    if (cache && cache.readers === 0) cache.handle?.free();
     this.#pngCache = null;
     this.#svgCache = null;
   }
@@ -1854,16 +1897,13 @@ export class PlotBuilder {
       return new Uint8Array(pngCache.bytes);
     }
 
-    const module = await ensureRawModule();
-    const rawPlot = await this._toRawPlot(module);
-    const png = rawPlot.render_png_bytes();
-    if (this.#canCacheStaticExports()) {
-      this.#pngCache = {
-        revision: this.#revision,
-        bytes: new Uint8Array(png),
-      };
-    }
-    return png;
+    return this._withRawPlot(undefined, (rawPlot, current) => {
+      const png = rawPlot.render_png_bytes();
+      if (current && this._dataRevision() === 0) {
+        this.#pngCache = { revision: this.#revision, bytes: new Uint8Array(png) };
+      }
+      return png;
+    });
   }
 
   async renderSvg(): Promise<string> {
@@ -1871,17 +1911,13 @@ export class PlotBuilder {
     if (svgCache && svgCache.revision === this.#revision) {
       return svgCache.value;
     }
-
-    const module = await ensureRawModule();
-    const rawPlot = await this._toRawPlot(module);
-    const svg = rawPlot.render_svg();
-    if (this.#canCacheStaticExports()) {
-      this.#svgCache = {
-        revision: this.#revision,
-        value: svg,
-      };
-    }
-    return svg;
+    return this._withRawPlot(undefined, (rawPlot, current) => {
+      const svg = rawPlot.render_svg();
+      if (current && this._dataRevision() === 0) {
+        this.#svgCache = { revision: this.#revision, value: svg };
+      }
+      return svg;
+    });
   }
 
   async save(options?: PlotSaveOptions): Promise<void> {
@@ -1900,9 +1936,13 @@ export class PlotBuilder {
 
   async mount(canvas: HTMLCanvasElement, options?: CanvasSessionOptions): Promise<CanvasSession> {
     const session = await createCanvasSession(canvas, options);
-    await session.setPlot(this);
-    session.render();
-    return session;
+    try {
+      await session.setPlot(this);
+      return session;
+    } catch (error) {
+      session.dispose();
+      throw error;
+    }
   }
 
   async mountWorker(
@@ -1910,28 +1950,58 @@ export class PlotBuilder {
     options?: WorkerSessionOptions,
   ): Promise<WorkerSession> {
     const session = await createWorkerSession(canvas, options);
-    await session.setPlot(this);
-    session.render();
-    return session;
+    try {
+      await session.setPlot(this);
+      return session;
+    } catch (error) {
+      session.dispose();
+      throw error;
+    }
   }
 
   async _toRawPlot(module?: RawModule): Promise<RawJsPlot> {
-    const currentModule = module ?? (await ensureRawModule());
-    const cached = this.#rawPlotCache;
-    if (cached && cached.module === currentModule && cached.revision === this.#revision) {
-      return cached.rawPlot;
+    return this._withRawPlot(module, (handle, current) => {
+      if (!current) throw new Error("plot changed during construction");
+      return handle;
+    });
+  }
+
+  /** @internal Borrow the same pending build until the last synchronous consumer returns. */
+  async _withRawPlot<T>(
+    module: RawModule | undefined,
+    use: (handle: RawJsPlot, current: boolean) => T,
+  ): Promise<T> {
+    const key = module ?? raw;
+    if (this.#rawPlotCache?.module !== key) {
+      this.dispose();
+      // Setters replace metadata and append to these two arrays. Keep the
+      // structure stable across awaits without copying numeric data.
+      const state = {
+        ...this.#state,
+        series: this.#state.series.slice(),
+        annotations: Array.isArray(this.#state.annotations)
+          ? this.#state.annotations.slice()
+          : undefined,
+      };
+      this.#rawPlotCache = {
+        module: key,
+        readers: 0,
+        ready: module
+          ? buildRawPlotFromState(state, module)
+          : ensureRawModule().then((loaded) => buildRawPlotFromState(state, loaded)),
+      };
     }
 
-    const rawPlot = await buildRawPlotFromState(this.#state, currentModule);
-    if (this.#rawPlotCache) {
-      this.#rawPlotCache.rawPlot.free();
+    const cache = this.#rawPlotCache;
+    cache.readers++;
+    try {
+      cache.handle = await cache.ready;
+      return use(cache.handle, this.#rawPlotCache === cache);
+    } finally {
+      cache.readers--;
+      if (!cache.handle && this.#rawPlotCache === cache) this.#rawPlotCache = null;
+      if (this.#rawPlotCache !== cache && cache.readers === 0) cache.handle?.free();
     }
-    this.#rawPlotCache = {
-      module: currentModule,
-      revision: this.#revision,
-      rawPlot,
-    };
-    return rawPlot;
   }
 
   #addXYSeries(kind: "line" | "scatter", input: LineSeriesInput | ScatterSeriesInput): this {
@@ -1956,44 +2026,35 @@ export class PlotBuilder {
 
   #markDirty(): void {
     this.#revision += 1;
-    if (this.#rawPlotCache) {
-      this.#rawPlotCache.rawPlot.free();
-      this.#rawPlotCache = null;
-    }
-    this.#pngCache = null;
-    this.#svgCache = null;
+    this.dispose();
   }
 
-  #canCacheStaticExports(): boolean {
-    return this.#state.series.every((series) => !PlotBuilder.#seriesHasObservableSource(series));
-  }
-
-  static #seriesHasObservableSource(series: PlotSeriesDefinition): boolean {
-    switch (series.kind) {
-      case "line":
-      case "scatter":
-        return series.x.kind === "observable" || series.y.kind === "observable";
-      case "bar":
-        return series.values.kind === "observable";
-      case "histogram":
-      case "boxplot":
-        return series.data.kind === "observable";
-      case "error-bars":
-        return (
-          series.x.kind === "observable" ||
-          series.y.kind === "observable" ||
-          series.yErrors.kind === "observable"
-        );
-      case "error-bars-xy":
-        return (
-          series.x.kind === "observable" ||
-          series.y.kind === "observable" ||
-          series.xErrors.kind === "observable" ||
-          series.yErrors.kind === "observable"
-        );
-      default:
-        return false;
+  /** @internal Zero for static plots. Every edit increases the sum for a fixed builder revision. */
+  _dataRevision(): number {
+    const version = (source: YSourceDefinition) =>
+      source.kind === "observable" ? 1 + source.source._version() : 0;
+    let revision = 0;
+    for (const series of this.#state.series) {
+      switch (series.kind) {
+        case "line":
+        case "scatter":
+          revision += version(series.x) + version(series.y);
+          break;
+        case "bar":
+          revision += version(series.values);
+          break;
+        case "histogram":
+        case "boxplot":
+          revision += version(series.data);
+          break;
+        case "error-bars":
+        case "error-bars-xy":
+          revision += version(series.x) + version(series.y) + version(series.yErrors);
+          if (series.kind === "error-bars-xy") revision += version(series.xErrors);
+          break;
+      }
     }
+    return revision;
   }
 
   #serializeSeries(series: PlotSeriesDefinition): PlotSeriesSnapshot {
@@ -2063,12 +2124,16 @@ export class PlotBuilder {
 export class CanvasSession {
   readonly mode: SessionMode = "main-thread";
 
+  #sessionEpoch = 0;
   #module: RawModule;
   #rawSession: RawWebCanvasSession;
   #canvas: HTMLCanvasElement;
   #cleanup: Array<() => void>;
   #attachedPlot: PlotBuilder | null;
   #attachedRevision: number | null;
+  #attachedDataRevision = 0;
+  #lastMetrics: CanvasMetrics | null = null;
+  #disposed = false;
 
   constructor(module: RawModule, rawSession: RawWebCanvasSession, canvas: HTMLCanvasElement) {
     this.#module = module;
@@ -2080,7 +2145,7 @@ export class CanvasSession {
   }
 
   hasPlot(): boolean {
-    return this.#rawSession.has_plot();
+    return !this.#disposed && this.#rawSession.has_plot();
   }
 
   #withAttachedPlot(fn: () => void): void {
@@ -2100,14 +2165,21 @@ export class CanvasSession {
   }
 
   async setPlot(plot: PlotBuilder): Promise<void> {
+    if (this.#disposed) throw new Error("canvas session was disposed");
+    const epoch = ++this.#sessionEpoch;
     const revision = plot._revision();
+    const dataRevision = plot._dataRevision();
     if (this.#attachedPlot === plot && this.#attachedRevision === revision) {
+      if (dataRevision !== this.#attachedDataRevision) this.render();
       return;
     }
-    const rawPlot = await plot._toRawPlot(this.#module);
-    this.#rawSession.set_plot(rawPlot);
-    this.#attachedPlot = plot;
-    this.#attachedRevision = revision;
+    await plot._withRawPlot(this.#module, (rawPlot) => {
+      if (epoch !== this.#sessionEpoch) return;
+      this.#rawSession.set_plot(rawPlot);
+      this.#attachedPlot = plot;
+      this.#attachedRevision = revision;
+      this.#attachedDataRevision = dataRevision;
+    });
   }
 
   resize(width?: number, height?: number, scaleFactor?: number): void {
@@ -2116,14 +2188,17 @@ export class CanvasSession {
         ? { width, height, scaleFactor }
         : getCanvasMetrics(this.#canvas);
 
+    if (this.#disposed || sameMetrics(this.#lastMetrics, nextMetrics)) return;
     this.#rawSession.resize(nextMetrics.width, nextMetrics.height, nextMetrics.scaleFactor);
+    this.#lastMetrics = nextMetrics;
   }
 
   setTime(timeSeconds: number): void {
-    this.#rawSession.set_time(timeSeconds);
+    if (!this.#disposed) this.#rawSession.set_time(timeSeconds);
   }
 
   setBackendPreference(backendPreference: BackendPreference): void {
+    if (this.#disposed) return;
     this.#rawSession.set_backend_preference(
       toRawBackendPreference(this.#module, normalizeBackendPreference(backendPreference)),
     );
@@ -2132,6 +2207,7 @@ export class CanvasSession {
   render(): void {
     this.#withAttachedPlot(() => {
       this.#rawSession.render();
+      this.#attachedDataRevision = this.#attachedPlot?._dataRevision() ?? 0;
     });
   }
 
@@ -2240,6 +2316,8 @@ export class CanvasSession {
 
   /** Remove the plot but keep input/resize bindings for a later setPlot(). */
   detach(): void {
+    if (this.#disposed) return;
+    this.#sessionEpoch++;
     this.#rawSession.destroy();
     this.#attachedPlot = null;
     this.#attachedRevision = null;
@@ -2252,10 +2330,14 @@ export class CanvasSession {
 
   /** Remove event/resize bindings and release the attached plot and worker. */
   dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
     for (const dispose of this.#cleanup.splice(0)) {
       dispose();
     }
+    this.#sessionEpoch++;
     this.#rawSession.destroy();
+    this.#rawSession.free();
     this.#attachedPlot = null;
     this.#attachedRevision = null;
   }
@@ -2279,9 +2361,13 @@ export class WorkerSession {
   #resolveReady: (() => void) | null;
   #rejectReady: ((reason: unknown) => void) | null;
   #hasPlot: boolean;
-  #sessionEpoch: number;
+  #refreshPending = false;
+  #pendingAttachment: Promise<unknown> | null = null;
   #attachedPlot: PlotBuilder | null;
   #attachedRevision: number | null;
+  #attachedDataRevision = 0;
+  #lastMetrics: CanvasMetrics | null = null;
+  #disposed = false;
 
   constructor(canvas: HTMLCanvasElement, mode: SessionMode, fallbackSession?: CanvasSession) {
     this.mode = mode;
@@ -2292,7 +2378,6 @@ export class WorkerSession {
     this.#pendingRequests = new Map();
     this.#nextRequestId = 1;
     this.#hasPlot = false;
-    this.#sessionEpoch = 0;
     this.#attachedPlot = null;
     this.#attachedRevision = null;
     this.#resolveReady = null;
@@ -2311,14 +2396,21 @@ export class WorkerSession {
     return this.#canvas;
   }
 
+  /** @internal */
+  _setInitialMetrics(metrics: CanvasMetrics): void {
+    this.#lastMetrics = metrics;
+  }
+
   attachWorker(worker: Worker): void {
     this.#worker = worker;
     worker.onmessage = (event) => this.#handleMessage(event);
     worker.onerror = (event) => {
       this.#failAll(new Error(event.message || "worker session error"));
+      this.dispose();
     };
     worker.onmessageerror = () => {
       this.#failAll(new Error("worker session failed to decode a worker message"));
+      this.dispose();
     };
   }
 
@@ -2337,27 +2429,36 @@ export class WorkerSession {
     }
 
     const revision = plot._revision();
-    if (this.#attachedPlot === plot && this.#attachedRevision === revision) {
+    const dataRevision = plot._dataRevision();
+    this.#refreshPending = false;
+    const keepView = this.#attachedPlot === plot && this.#attachedRevision === revision;
+    if (keepView && this.#attachedDataRevision === dataRevision) {
+      await this.#pendingAttachment;
       return;
     }
 
-    const sessionEpoch = this.#sessionEpoch;
-
+    // Refreshes must target the last plot sent to the worker, even before
+    // its acknowledgement arrives. A subsequent request supersedes this one.
+    const pending = this.#request("setPlot", { snapshot: plot.toSnapshot(), keepView });
+    this.#pendingAttachment = pending;
+    this.#attachedPlot = plot;
+    this.#attachedRevision = revision;
+    this.#attachedDataRevision = dataRevision;
     try {
-      await this.#request("setPlot", { snapshot: plot.toSnapshot() });
-      if (sessionEpoch !== this.#sessionEpoch || !this.#worker) {
-        return;
+      await pending;
+      if (this.#pendingAttachment === pending) {
+        this.#hasPlot = true;
+        this.#flushRefresh();
       }
-      this.#hasPlot = true;
-      this.#attachedPlot = plot;
-      this.#attachedRevision = revision;
     } catch (error) {
-      if (sessionEpoch === this.#sessionEpoch) {
+      if (this.#pendingAttachment === pending) {
         this.#hasPlot = false;
         this.#attachedPlot = null;
         this.#attachedRevision = null;
       }
       throw error;
+    } finally {
+      if (this.#pendingAttachment === pending) this.#pendingAttachment = null;
     }
   }
 
@@ -2372,7 +2473,9 @@ export class WorkerSession {
         ? { width, height, scaleFactor }
         : getCanvasMetrics(this.#canvas);
 
+    if (sameMetrics(this.#lastMetrics, nextMetrics)) return;
     this.#post("resize", nextMetrics);
+    this.#lastMetrics = nextMetrics;
   }
 
   setTime(timeSeconds: number): void {
@@ -2405,11 +2508,34 @@ export class WorkerSession {
       return;
     }
 
-    if (!this.#canDispatchPlotCommand()) {
+    const plot = this.#attachedPlot;
+    if (
+      plot &&
+      plot._revision() === this.#attachedRevision &&
+      plot._dataRevision() !== this.#attachedDataRevision
+    ) {
+      // Coalesce edits even during the first attachment. Its acknowledgement
+      // flushes them before setPlot resolves.
+      if (!this.#refreshPending) {
+        this.#refreshPending = true;
+        if (this.#hasPlot) queueMicrotask(() => this.#flushRefresh());
+      }
       return;
     }
+    if (this.#hasPlot) this.#post("render");
+  }
 
-    this.#post("render");
+  #flushRefresh(): void {
+    if (!this.#refreshPending || !this.#hasPlot) return;
+    this.#refreshPending = false;
+    const plot = this.#attachedPlot;
+    if (!plot || plot._revision() !== this.#attachedRevision) return;
+    const dataRevision = plot._dataRevision();
+    this.#worker?.postMessage({
+      type: "setPlot",
+      payload: { snapshot: plot.toSnapshot(), keepView: true },
+    } satisfies WorkerEnvelope);
+    this.#attachedDataRevision = dataRevision;
   }
 
   resetView(): void {
@@ -2612,14 +2738,14 @@ export class WorkerSession {
   /** Remove the plot but keep input/resize bindings for a later setPlot(). */
   detach(): void {
     if (this.#fallbackSession) {
-      this.#fallbackSession.destroy();
+      this.#fallbackSession.detach();
       this.#hasPlot = false;
       this.#attachedPlot = null;
       this.#attachedRevision = null;
       return;
     }
 
-    this.#sessionEpoch += 1;
+    this.#pendingAttachment = null;
     this.#hasPlot = false;
     this.#attachedPlot = null;
     this.#attachedRevision = null;
@@ -2633,6 +2759,8 @@ export class WorkerSession {
 
   /** Remove event/resize bindings and release the attached plot and worker. */
   dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
     for (const dispose of this.#cleanup.splice(0)) {
       dispose();
     }
@@ -2646,12 +2774,19 @@ export class WorkerSession {
       return;
     }
 
-    this.#sessionEpoch += 1;
+    this.#pendingAttachment = null;
     this.#hasPlot = false;
     this.#attachedPlot = null;
     this.#attachedRevision = null;
-    this.#worker?.terminate();
-    this.#worker = null;
+    if (this.#worker) {
+      this.#worker.onmessage = null;
+      this.#worker.onerror = null;
+      this.#worker.onmessageerror = null;
+      this.#worker.terminate();
+      this.#worker = null;
+    }
+    // A synchronous transfer or postMessage failure can precede ready().
+    if (this.#rejectReady) this.#readyPromise.catch(() => {});
     this.#failAll(new Error("worker session was disposed"));
   }
 
@@ -2660,6 +2795,7 @@ export class WorkerSession {
   }
 
   #post(type: string, payload?: unknown): void {
+    this.#flushRefresh();
     this.#worker?.postMessage({ type, payload } satisfies WorkerEnvelope);
   }
 
@@ -2669,11 +2805,17 @@ export class WorkerSession {
       return Promise.reject(new Error("worker session is not active"));
     }
 
+    this.#flushRefresh();
     const requestId = this.#nextRequestId++;
 
     return new Promise((resolve, reject) => {
       this.#pendingRequests.set(requestId, { resolve, reject });
-      worker.postMessage({ type, payload, requestId } satisfies WorkerEnvelope);
+      try {
+        worker.postMessage({ type, payload, requestId } satisfies WorkerEnvelope);
+      } catch (error) {
+        this.#pendingRequests.delete(requestId);
+        reject(error);
+      }
     });
   }
 
@@ -2715,6 +2857,7 @@ export class WorkerSession {
   }
 
   #failAll(reason: unknown): void {
+    this.#pendingAttachment = null;
     this.#hasPlot = false;
     this.#attachedPlot = null;
     this.#attachedRevision = null;
@@ -2760,7 +2903,7 @@ export async function getRuntimeCapabilities(): Promise<RuntimeCapabilities> {
   const module = await ensureRawModule();
   const capabilities = module.web_runtime_capabilities();
 
-  return {
+  const result = {
     offscreenCanvasSupported: readBooleanProperty(
       capabilities,
       "offscreen_canvas_supported",
@@ -2784,6 +2927,8 @@ export async function getRuntimeCapabilities(): Promise<RuntimeCapabilities> {
       "gpuCanvasFastPathAvailable",
     ),
   };
+  capabilities.free();
+  return result;
 }
 
 /**
@@ -2801,34 +2946,18 @@ export async function createCanvasSession(
   const rawSession = new module.WebCanvasSession(canvas);
   const session = new CanvasSession(module, rawSession, canvas);
 
-  session.setBackendPreference(normalized.backendPreference);
-  if (typeof normalized.initialTime === "number") {
-    session.setTime(normalized.initialTime);
+  try {
+    session.setBackendPreference(normalized.backendPreference);
+    if (typeof normalized.initialTime === "number") {
+      session.setTime(normalized.initialTime);
+    }
+    session.resize();
+    bindCanvas(session, canvas, normalized);
+    return session;
+  } catch (error) {
+    session.dispose();
+    throw error;
   }
-
-  session.resize();
-
-  if (normalized.autoResize) {
-    session._pushCleanup(
-      installCanvasResize(canvas, (width, height, scaleFactor) => {
-        session.resize(width, height, scaleFactor);
-      }),
-    );
-  }
-
-  if (normalized.bindInput) {
-    session._pushCleanup(
-      attachCanvasEvents(canvas, {
-        pointerDown: (x, y, button) => session.pointerDown(x, y, button),
-        pointerMove: (x, y) => session.pointerMove(x, y),
-        pointerUp: (x, y, button) => session.pointerUp(x, y, button),
-        pointerLeave: () => session.pointerLeave(),
-        wheel: (deltaY, x, y) => session.wheel(deltaY, x, y),
-      }),
-    );
-  }
-
-  return session;
 }
 
 /**
@@ -2854,52 +2983,31 @@ export async function createWorkerSession(
     return session;
   }
 
-  const session = new WorkerSession(canvas, "worker");
+  const initialMetrics = getCanvasMetrics(canvas);
   const worker = new Worker(new URL("./session-worker.js", import.meta.url), {
     type: "module",
   });
+  const session = new WorkerSession(canvas, "worker");
   session.attachWorker(worker);
+  session._setInitialMetrics(initialMetrics);
 
-  const offscreen = (
-    canvas as HTMLCanvasElement & {
-      transferControlToOffscreen(): OffscreenCanvas;
-    }
-  ).transferControlToOffscreen();
-  const initialMetrics = getCanvasMetrics(canvas);
-
-  worker.postMessage(
-    {
-      type: "init",
-      canvas: offscreen,
-      width: initialMetrics.width,
-      height: initialMetrics.height,
-      scaleFactor: initialMetrics.scaleFactor,
-      backendPreference: normalized.backendPreference,
-      initialTime: normalized.initialTime,
-    } satisfies WorkerEnvelope,
-    [offscreen],
-  );
-
-  if (normalized.autoResize) {
-    session._pushCleanup(
-      installCanvasResize(canvas, (width, height, scaleFactor) => {
-        session.resize(width, height, scaleFactor);
-      }),
+  try {
+    const offscreen = canvas.transferControlToOffscreen();
+    worker.postMessage(
+      {
+        type: "init",
+        canvas: offscreen,
+        ...initialMetrics,
+        backendPreference: normalized.backendPreference,
+        initialTime: normalized.initialTime,
+      } satisfies WorkerEnvelope,
+      [offscreen],
     );
+    await session.ready();
+    bindCanvas(session, canvas, normalized);
+    return session;
+  } catch (error) {
+    session.dispose();
+    throw error;
   }
-
-  if (normalized.bindInput) {
-    session._pushCleanup(
-      attachCanvasEvents(canvas, {
-        pointerDown: (x, y, button) => session.pointerDown(x, y, button),
-        pointerMove: (x, y) => session.pointerMove(x, y),
-        pointerUp: (x, y, button) => session.pointerUp(x, y, button),
-        pointerLeave: () => session.pointerLeave(),
-        wheel: (deltaY, x, y) => session.wheel(deltaY, x, y),
-      }),
-    );
-  }
-
-  await session.ready();
-  return session;
 }

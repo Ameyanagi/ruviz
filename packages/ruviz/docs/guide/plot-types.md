@@ -66,6 +66,10 @@ await plot.renderPng();
 `sizePx(640, 480).dpi(200)` renders a 1280x960 image. `xlim`/`ylim` require
 finite, different bounds and keep inverted ones, which render a descending axis.
 
+The 2D builder and `ruviz/raw` accept integer DPI values from 72 through
+4,294,967,295. The Rust `Plot::dpi` setter retains its compatibility behavior
+and clamps smaller values to 72 DPI.
+
 Style values and axis names are checked at the builder call, not at the next
 async render: an unknown color, marker, line style, legend position, or axis
 scale throws a `RangeError` listing what the renderer accepts, with the same

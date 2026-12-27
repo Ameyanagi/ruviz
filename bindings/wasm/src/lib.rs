@@ -54,9 +54,9 @@ mod wasm {
     use ruviz::{
         axes::AxisScale,
         core::{
-            Annotation, HitResult, Image, ImageTarget, InteractivePlotSession, IntoPlot,
-            LegendPosition, Plot, PlotBuilder, PlotInputEvent, SurfaceTarget, TextStyle,
-            ViewportPoint, ViewportRect,
+            Annotation, HitResult, Image, ImageTarget, InteractiveChangeRevision,
+            InteractivePlotSession, IntoPlot, LegendPosition, Plot, PlotBuilder, PlotInputEvent,
+            TextStyle, ViewportPoint, ViewportRect,
         },
         data::{Observable, Signal},
         plots::{BarOrientation, LineConfig, PlotConfig, ScatterConfig},
@@ -1507,9 +1507,9 @@ mod wasm {
         /// Sets the output DPI, which scales the exported pixels from the
         /// figure size. Apply it after `size`/`size_px`.
         pub fn dpi(&mut self, dpi: u32) -> Result<(), JsValue> {
-            if dpi == 0 {
+            if dpi < 72 {
                 return Err(JsValue::from_str(
-                    "plot dpi must be an integer greater than zero",
+                    "plot dpi must be an integer between 72 and 4294967295",
                 ));
             }
             self.update_plot(|plot| plot.dpi(dpi));
@@ -1748,8 +1748,14 @@ mod wasm {
 
     #[derive(Clone, Copy, Debug)]
     enum DragMode {
-        Pan { last: ViewportPoint, moved: bool },
-        ZoomRect { anchor: ViewportPoint, moved: bool },
+        Pan {
+            last: ViewportPoint,
+            moved: bool,
+        },
+        ZoomRect {
+            anchor: ViewportPoint,
+            current: Option<ViewportPoint>,
+        },
     }
 
     struct BrowserSession {
@@ -1760,9 +1766,8 @@ mod wasm {
         time_seconds: f64,
         backend: WebBackendPreference,
         drag: Option<DragMode>,
-        frame_version: u64,
-        export_png_cache: Option<(u64, Vec<u8>)>,
-        export_svg_cache: Option<(u64, String)>,
+        export_png_cache: Option<(InteractiveChangeRevision, Vec<u8>)>,
+        export_svg_cache: Option<(InteractiveChangeRevision, String)>,
     }
 
     impl BrowserSession {
@@ -1775,7 +1780,6 @@ mod wasm {
                 time_seconds: 0.0,
                 backend: WebBackendPreference::Auto,
                 drag: None,
-                frame_version: 0,
                 export_png_cache: None,
                 export_svg_cache: None,
             }
@@ -1799,7 +1803,6 @@ mod wasm {
         }
 
         fn mark_frame_dirty(&mut self) {
-            self.frame_version = self.frame_version.wrapping_add(1);
             self.export_png_cache = None;
             self.export_svg_cache = None;
         }
@@ -1812,12 +1815,16 @@ mod wasm {
             session.set_prefer_gpu(matches!(self.backend, WebBackendPreference::Gpu));
         }
 
-        fn set_plot(&mut self, plot: Plot) {
-            let session = plot.prepare_interactive();
+        fn set_plot(&mut self, plot: Plot, keep_view: bool) {
+            let session = if keep_view && let Some(previous) = &self.session {
+                previous.prepare_data_refresh(&plot)
+            } else {
+                self.drag = None;
+                plot.prepare_interactive()
+            };
             self.configure_session(&session);
             self.plot = Some(plot);
             self.session = Some(session);
-            self.drag = None;
             self.mark_frame_dirty();
         }
 
@@ -1850,28 +1857,23 @@ mod wasm {
             self.mark_frame_dirty();
         }
 
-        fn render_frame(&mut self) -> Result<Image, JsValue> {
-            let frame = self
+        fn render_frame(&self) -> Result<std::sync::Arc<Image>, JsValue> {
+            // Use the same compositor as PNG export. Without an overlay the core
+            // returns a shared reference to the cached image.
+            Ok(self
                 .session()?
-                .render_to_surface(SurfaceTarget {
+                .render_to_image(ImageTarget {
                     size_px: self.size_px,
                     scale_factor: self.scale_factor,
                     time_seconds: self.time_seconds,
                 })
-                .map_err(js_err)?;
-            if let Some(overlay) = frame.layers.overlay.as_ref() {
-                Ok(compose_browser_layers(
-                    frame.layers.base.as_ref(),
-                    overlay.as_ref(),
-                ))
-            } else {
-                Ok((*frame.layers.base).clone())
-            }
+                .map_err(js_err)?
+                .image)
         }
 
         fn export_png(&mut self) -> Result<Vec<u8>, JsValue> {
             if let Some((version, cached)) = &self.export_png_cache
-                && *version == self.frame_version
+                && *version == self.session()?.change_revision()
             {
                 return Ok(cached.clone());
             }
@@ -1882,23 +1884,16 @@ mod wasm {
             // figure differ by one metadata chunk.
             let export_dpi = self.session()?.export_dpi() * self.scale_factor;
             let png = self
-                .session()?
-                .render_to_image(ImageTarget {
-                    size_px: self.size_px,
-                    scale_factor: self.scale_factor,
-                    time_seconds: self.time_seconds,
-                })
-                .map_err(js_err)?
-                .image
+                .render_frame()?
                 .encode_png_with_dpi(export_dpi)
                 .map_err(js_err)?;
-            self.export_png_cache = Some((self.frame_version, png.clone()));
+            self.export_png_cache = Some((self.session()?.change_revision(), png.clone()));
             Ok(png)
         }
 
         fn export_svg(&mut self) -> Result<String, JsValue> {
             if let Some((version, cached)) = &self.export_svg_cache
-                && *version == self.frame_version
+                && *version == self.session()?.change_revision()
             {
                 return Ok(cached.clone());
             }
@@ -1923,7 +1918,7 @@ mod wasm {
             }
 
             let svg = plot.render_to_svg().map_err(js_err)?;
-            self.export_svg_cache = Some((self.frame_version, svg.clone()));
+            self.export_svg_cache = Some((self.session()?.change_revision(), svg.clone()));
             Ok(svg)
         }
 
@@ -2008,7 +2003,7 @@ mod wasm {
                         .apply_input(PlotInputEvent::BrushStart { position_px: point });
                     self.drag = Some(DragMode::ZoomRect {
                         anchor: point,
-                        moved: false,
+                        current: None,
                     });
                     self.mark_frame_dirty();
                 }
@@ -2039,7 +2034,7 @@ mod wasm {
                     session.apply_input(PlotInputEvent::BrushMove { position_px: point });
                     self.drag = Some(DragMode::ZoomRect {
                         anchor,
-                        moved: true,
+                        current: Some(point),
                     });
                     frame_changed = true;
                 }
@@ -2069,9 +2064,9 @@ mod wasm {
                         frame_changed = true;
                     }
                 }
-                (Some(DragMode::ZoomRect { anchor, moved }), 2) => {
+                (Some(DragMode::ZoomRect { anchor, current }), 2) => {
                     session.apply_input(PlotInputEvent::BrushEnd { position_px: point });
-                    if moved {
+                    if current.is_some() {
                         session.apply_input(PlotInputEvent::ZoomRect {
                             region_px: ViewportRect::from_points(anchor, point),
                         });
@@ -2089,7 +2084,11 @@ mod wasm {
         }
 
         fn clear_hover(&mut self) -> Result<(), JsValue> {
-            self.session()?.apply_input(PlotInputEvent::ClearHover);
+            // The browser also routes pointercancel and lost capture here.
+            self.drag = None;
+            let session = self.session()?;
+            session.cancel_interaction();
+            session.apply_input(PlotInputEvent::ClearHover);
             self.mark_frame_dirty();
             Ok(())
         }
@@ -2104,37 +2103,6 @@ mod wasm {
             self.mark_frame_dirty();
             Ok(())
         }
-    }
-
-    fn compose_browser_layers(base: &Image, overlay: &Image) -> Image {
-        debug_assert_eq!(
-            (base.width, base.height),
-            (overlay.width, overlay.height),
-            "compose_browser_layers: base and overlay must have the same dimensions"
-        );
-        let mut pixels = base.pixels.clone();
-        for (dst, src) in pixels
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(overlay.pixels.as_chunks::<4>().0.iter())
-        {
-            let alpha = src[3] as f32 / 255.0;
-            if alpha <= 0.0 {
-                continue;
-            }
-            dst[0] = blend_channel(dst[0], src[0], alpha);
-            dst[1] = blend_channel(dst[1], src[1], alpha);
-            dst[2] = blend_channel(dst[2], src[2], alpha);
-            dst[3] = 255;
-        }
-        Image::new(base.width, base.height, pixels)
-    }
-
-    fn blend_channel(background: u8, foreground: u8, alpha: f32) -> u8 {
-        let bg = background as f32 / 255.0;
-        let fg = foreground as f32 / 255.0;
-        ((bg * (1.0 - alpha) + fg * alpha) * 255.0) as u8
     }
 
     enum CanvasSurface {
@@ -3148,7 +3116,13 @@ mod wasm {
         }
 
         pub fn set_plot(&mut self, plot: &JsPlot) -> Result<(), JsValue> {
-            self.browser.set_plot(plot.inner.clone());
+            self.browser.set_plot(plot.inner.clone(), false);
+            self.render()
+        }
+
+        /// Refresh the same plot's data, preserving the view, hidden series, brush, hover and selection.
+        pub fn set_plot_keep_view(&mut self, plot: &JsPlot) -> Result<(), JsValue> {
+            self.browser.set_plot(plot.inner.clone(), true);
             self.render()
         }
 
@@ -3158,7 +3132,12 @@ mod wasm {
             height: u32,
             scale_factor: f32,
         ) -> Result<(), JsValue> {
-            self.surface.set_size(width, height);
+            let size = (width.max(1), height.max(1));
+            if self.surface.size_px() != size {
+                self.surface.set_size(size.0, size.1);
+            } else if self.browser.size_px == size && self.browser.scale_factor == scale_factor {
+                return Ok(());
+            }
             self.browser.resize(width, height, scale_factor);
             if self.browser.has_plot() {
                 self.render()
@@ -3296,7 +3275,13 @@ mod wasm {
         }
 
         pub fn set_plot(&mut self, plot: &JsPlot) -> Result<(), JsValue> {
-            self.browser.set_plot(plot.inner.clone());
+            self.browser.set_plot(plot.inner.clone(), false);
+            self.render()
+        }
+
+        /// Refresh the same plot's data, preserving the view, hidden series, brush, hover and selection.
+        pub fn set_plot_keep_view(&mut self, plot: &JsPlot) -> Result<(), JsValue> {
+            self.browser.set_plot(plot.inner.clone(), true);
             self.render()
         }
 
@@ -3306,7 +3291,12 @@ mod wasm {
             height: u32,
             scale_factor: f32,
         ) -> Result<(), JsValue> {
-            self.surface.set_size(width, height);
+            let size = (width.max(1), height.max(1));
+            if self.surface.size_px() != size {
+                self.surface.set_size(size.0, size.1);
+            } else if self.browser.size_px == size && self.browser.scale_factor == scale_factor {
+                return Ok(());
+            }
             self.browser.resize(width, height, scale_factor);
             if self.browser.has_plot() {
                 self.render()

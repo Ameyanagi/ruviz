@@ -1,0 +1,9 @@
+commit,gesture,move_events,writes_before_release,writes_including_release,final_canvas_matches_single_move
+dc206db,single_burst,50,50,51,true
+dc206db,single_move,1,1,2,true
+dc206db,immediate_release,50,50,51,true
+dc206db,five_batches,50,50,51,true
+50e8b2d,single_burst,50,1,2,true
+50e8b2d,single_move,1,1,2,true
+50e8b2d,immediate_release,50,0,2,true
+50e8b2d,five_batches,50,5,6,true

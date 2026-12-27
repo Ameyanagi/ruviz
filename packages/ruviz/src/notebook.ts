@@ -9,26 +9,18 @@ import type { PlotSnapshot, YSourceSnapshot } from "./shared.js";
 
 let rawModuleSource: BufferSource | null = null;
 let rawModuleInitialized = false;
+let rawModuleInitPromise: Promise<void> | null = null;
 const DEFAULT_SECONDARY_DRAG_THRESHOLD_PX = 4;
 
 export function configureNotebookRawModuleSource(source: BufferSource): void {
-  if (rawModuleInitialized) {
+  if (rawModuleInitialized || rawModuleInitPromise !== null) {
     throw new Error("notebook raw module source must be configured before initialization");
   }
 
   rawModuleSource = source;
 }
 
-function ensureRawModuleInitialized(): void {
-  if (rawModuleInitialized) {
-    return;
-  }
-
-  if (!rawModuleSource) {
-    throw new Error("notebook raw module source must be configured before initialization");
-  }
-
-  initSync(rawModuleSource);
+function registerDefaultBrowserFonts(): void {
   try {
     register_default_browser_fonts_js();
   } catch {
@@ -37,6 +29,49 @@ function ensureRawModuleInitialized(): void {
     // points re-check and report the actionable error, so initialization
     // must not fail here.
   }
+}
+
+async function ensureRawModuleInitializedAsync(): Promise<void> {
+  if (rawModuleInitialized) {
+    return;
+  }
+
+  if (!rawModuleInitPromise) {
+    if (!rawModuleSource) {
+      throw new Error("notebook raw module source must be configured before initialization");
+    }
+
+    const source = rawModuleSource;
+    rawModuleInitPromise = (async () => {
+      try {
+        // The offline bundle has no URL to fetch. Compile off the main thread
+        // and give wasm-bindgen the module directly, bypassing its URL loader.
+        const module = await WebAssembly.compile(source);
+        if (rawModuleInitialized) return;
+        initSync({ module });
+        registerDefaultBrowserFonts();
+        rawModuleInitialized = true;
+      } catch (error) {
+        rawModuleInitPromise = null;
+        throw error;
+      }
+    })();
+  }
+
+  await rawModuleInitPromise;
+}
+
+function ensureRawModuleInitializedSync(): void {
+  if (rawModuleInitialized) {
+    return;
+  }
+
+  if (!rawModuleSource) {
+    throw new Error("notebook raw module source must be configured before initialization");
+  }
+
+  initSync({ module: rawModuleSource });
+  registerDefaultBrowserFonts();
   rawModuleInitialized = true;
 }
 
@@ -65,8 +100,7 @@ function sineSignalValues(source: Extract<YSourceSnapshot, { kind: "sine-signal"
   );
 }
 
-function buildRawPlotFromSnapshot(snapshot: PlotSnapshot): JsPlot {
-  const rawPlot = new JsPlot();
+function applySnapshot(rawPlot: JsPlot, snapshot: PlotSnapshot): void {
   applySnapshotMetadata(rawPlot, snapshot);
 
   for (const series of snapshot.series) {
@@ -149,8 +183,57 @@ function buildRawPlotFromSnapshot(snapshot: PlotSnapshot): JsPlot {
         break;
     }
   }
+}
 
-  return rawPlot;
+class NotebookFrameScheduler {
+  #callback: () => void;
+  #frame: number | null = null;
+  #timeout = false;
+  #disposed = false;
+
+  constructor(callback: () => void) {
+    this.#callback = callback;
+  }
+
+  request(): void {
+    if (this.#disposed || this.#frame !== null) {
+      return;
+    }
+
+    if (typeof globalThis.requestAnimationFrame === "function") {
+      this.#timeout = false;
+      this.#frame = globalThis.requestAnimationFrame(() => this.#run());
+      return;
+    }
+
+    this.#timeout = true;
+    this.#frame = globalThis.setTimeout(() => this.#run(), 16);
+  }
+
+  cancel(): void {
+    if (this.#frame === null) {
+      return;
+    }
+
+    if (this.#timeout) {
+      globalThis.clearTimeout(this.#frame);
+    } else {
+      globalThis.cancelAnimationFrame(this.#frame);
+    }
+    this.#frame = null;
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    this.cancel();
+  }
+
+  #run(): void {
+    this.#frame = null;
+    if (!this.#disposed) {
+      this.#callback();
+    }
+  }
 }
 
 function getCanvasMetrics(canvas: HTMLCanvasElement): {
@@ -231,6 +314,33 @@ interface CanvasEventOptions {
   secondaryDragThresholdPx?: number;
 }
 
+function safeSetPointerCapture(canvas: HTMLCanvasElement, pointerId: number): void {
+  try {
+    canvas.setPointerCapture(pointerId);
+  } catch {
+    // Synthetic tests can dispatch pointer events without an active browser pointer.
+  }
+}
+
+function safeHasPointerCapture(canvas: HTMLCanvasElement, pointerId: number): boolean {
+  try {
+    return typeof canvas.hasPointerCapture === "function" && canvas.hasPointerCapture(pointerId);
+  } catch {
+    return false;
+  }
+}
+
+function safeReleasePointerCapture(canvas: HTMLCanvasElement, pointerId: number): void {
+  if (!safeHasPointerCapture(canvas, pointerId)) {
+    return;
+  }
+  try {
+    canvas.releasePointerCapture(pointerId);
+  } catch {
+    // Ignore capture release errors on detached canvases or synthetic pointers.
+  }
+}
+
 function attachCanvasEvents(
   canvas: HTMLCanvasElement,
   handlers: InputHandlers,
@@ -239,6 +349,7 @@ function attachCanvasEvents(
   const secondaryDragThresholdPx =
     options.secondaryDragThresholdPx ?? DEFAULT_SECONDARY_DRAG_THRESHOLD_PX;
   const secondaryDragThresholdSq = secondaryDragThresholdPx * secondaryDragThresholdPx;
+  let activePrimaryPointerId: number | null = null;
   let secondaryDrag: {
     pointerId: number;
     anchorPoint: { x: number; y: number };
@@ -253,7 +364,7 @@ function attachCanvasEvents(
 
   const onPointerDown = (event: PointerEvent) => {
     const point = pointerPosition(canvas, event);
-    canvas.setPointerCapture(event.pointerId);
+    safeSetPointerCapture(canvas, event.pointerId);
 
     if (event.button === 2) {
       secondaryDrag = {
@@ -266,6 +377,9 @@ function attachCanvasEvents(
       return;
     }
 
+    if (event.button === 0) {
+      activePrimaryPointerId = event.pointerId;
+    }
     handlers.pointerDown(point.x, point.y, event.button);
   };
 
@@ -293,40 +407,68 @@ function attachCanvasEvents(
 
   const onPointerUp = (event: PointerEvent) => {
     const point = pointerPosition(canvas, event);
-    if (canvas.hasPointerCapture(event.pointerId)) {
-      canvas.releasePointerCapture(event.pointerId);
-    }
 
     if (secondaryDrag && secondaryDrag.pointerId === event.pointerId && event.button === 2) {
-      if (secondaryDrag.dragging) {
+      const wasDragging = secondaryDrag.dragging;
+      secondaryDrag = null;
+      safeReleasePointerCapture(canvas, event.pointerId);
+      if (wasDragging) {
         handlers.pointerUp(point.x, point.y, event.button);
       } else {
         handlers.secondaryClick?.(event.clientX, event.clientY);
       }
-      secondaryDrag = null;
       return;
     }
 
+    if (activePrimaryPointerId === event.pointerId) {
+      activePrimaryPointerId = null;
+    }
+    safeReleasePointerCapture(canvas, event.pointerId);
     handlers.pointerUp(point.x, point.y, event.button);
   };
 
-  const onPointerCancel = (event: PointerEvent) => {
-    if (canvas.hasPointerCapture(event.pointerId)) {
-      canvas.releasePointerCapture(event.pointerId);
-    }
-
-    if (secondaryDrag && secondaryDrag.pointerId === event.pointerId) {
-      if (secondaryDrag.dragging) {
+  const cancelPointerGesture = (pointerId: number, clearUnmatchedHover: boolean) => {
+    if (secondaryDrag && secondaryDrag.pointerId === pointerId) {
+      const wasDragging = secondaryDrag.dragging;
+      secondaryDrag = null;
+      safeReleasePointerCapture(canvas, pointerId);
+      if (wasDragging || clearUnmatchedHover) {
         handlers.pointerLeave();
       }
-      secondaryDrag = null;
       return;
     }
 
-    handlers.pointerLeave();
+    if (activePrimaryPointerId === pointerId) {
+      activePrimaryPointerId = null;
+      safeReleasePointerCapture(canvas, pointerId);
+      handlers.pointerLeave();
+      return;
+    }
+
+    safeReleasePointerCapture(canvas, pointerId);
+    if (clearUnmatchedHover) {
+      handlers.pointerLeave();
+    }
+  };
+
+  const onPointerCancel = (event: PointerEvent) => {
+    cancelPointerGesture(event.pointerId, true);
+  };
+
+  const onLostPointerCapture = (event: PointerEvent) => {
+    cancelPointerGesture(event.pointerId, false);
   };
 
   const onPointerLeave = () => {
+    if (
+      (activePrimaryPointerId !== null && safeHasPointerCapture(canvas, activePrimaryPointerId)) ||
+      (secondaryDrag !== null && safeHasPointerCapture(canvas, secondaryDrag.pointerId))
+    ) {
+      return;
+    }
+
+    activePrimaryPointerId = null;
+    secondaryDrag = null;
     handlers.pointerLeave();
   };
 
@@ -341,6 +483,7 @@ function attachCanvasEvents(
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("pointerup", onPointerUp);
   canvas.addEventListener("pointercancel", onPointerCancel);
+  canvas.addEventListener("lostpointercapture", onLostPointerCapture);
   canvas.addEventListener("pointerleave", onPointerLeave);
   canvas.addEventListener("wheel", onWheel, { passive: false });
 
@@ -350,9 +493,14 @@ function attachCanvasEvents(
     canvas.removeEventListener("pointermove", onPointerMove);
     canvas.removeEventListener("pointerup", onPointerUp);
     canvas.removeEventListener("pointercancel", onPointerCancel);
+    canvas.removeEventListener("lostpointercapture", onLostPointerCapture);
     canvas.removeEventListener("pointerleave", onPointerLeave);
     canvas.removeEventListener("wheel", onWheel);
   };
+}
+
+export interface NotebookSetPlotOptions {
+  keepView?: boolean;
 }
 
 export class NotebookCanvasSession {
@@ -360,125 +508,257 @@ export class NotebookCanvasSession {
   #canvas: HTMLCanvasElement;
   #rawSession: WebCanvasSession;
   #cleanup: Array<() => void>;
+  #scheduler: NotebookFrameScheduler;
+  #pendingMove: { x: number; y: number } | null = null;
+  #pendingWheel: { deltaY: number; x: number; y: number } | null = null;
+  #lastWidth = 0;
+  #lastHeight = 0;
+  #lastScaleFactor = 0;
+  #disposed = false;
 
   constructor(canvas: HTMLCanvasElement, options: NotebookCanvasSessionOptions = {}) {
-    ensureRawModuleInitialized();
+    ensureRawModuleInitializedSync();
     this.#canvas = canvas;
     this.#rawSession = new WebCanvasSession(canvas);
     this.#cleanup = [];
+    this.#scheduler = new NotebookFrameScheduler(() => {
+      this.#flushPendingInput();
+    });
 
-    this.resize();
-    this.#cleanup.push(
-      installCanvasResize(canvas, (width, height, scaleFactor) => {
-        this.resize(width, height, scaleFactor);
-        this.render();
-      }),
-    );
-    this.#cleanup.push(
-      attachCanvasEvents(
-        canvas,
-        {
-          pointerDown: (x, y, button) => this.pointerDown(x, y, button),
-          pointerMove: (x, y) => this.pointerMove(x, y),
-          pointerUp: (x, y, button) => this.pointerUp(x, y, button),
-          pointerLeave: () => this.pointerLeave(),
-          wheel: (deltaY, x, y) => this.wheel(deltaY, x, y),
-          secondaryClick: options.onSecondaryClick,
-        },
-        {
-          secondaryDragThresholdPx: options.secondaryDragThresholdPx,
-        },
-      ),
-    );
+    try {
+      this.#cleanup.push(
+        installCanvasResize(canvas, (width, height, scaleFactor) => {
+          this.resize(width, height, scaleFactor);
+        }),
+      );
+      this.#cleanup.push(
+        attachCanvasEvents(
+          canvas,
+          {
+            pointerDown: (x, y, button) => this.pointerDown(x, y, button),
+            pointerMove: (x, y) => this.pointerMove(x, y),
+            pointerUp: (x, y, button) => this.pointerUp(x, y, button),
+            pointerLeave: () => this.pointerLeave(),
+            wheel: (deltaY, x, y) => this.wheel(deltaY, x, y),
+            secondaryClick: options.onSecondaryClick,
+          },
+          {
+            secondaryDragThresholdPx: options.secondaryDragThresholdPx,
+          },
+        ),
+      );
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  #clearPendingInput(): void {
+    this.#pendingMove = null;
+    this.#pendingWheel = null;
+    this.#scheduler.cancel();
+  }
+
+  #flushPendingInput(): void {
+    const move = this.#pendingMove;
+    const wheel = this.#pendingWheel;
+    this.#pendingMove = null;
+    this.#pendingWheel = null;
+    this.#scheduler.cancel();
+
+    if (this.#disposed || !this.hasPlot()) {
+      return;
+    }
+
+    if (move) {
+      this.#rawSession.pointer_move(move.x, move.y);
+    }
+    if (wheel && wheel.deltaY !== 0) {
+      this.#rawSession.wheel(wheel.deltaY, wheel.x, wheel.y);
+    }
   }
 
   hasPlot(): boolean {
+    if (this.#disposed) {
+      return false;
+    }
+
     return this.#rawSession.has_plot();
   }
 
-  async setPlot(snapshot: PlotSnapshot): Promise<void> {
-    this.#rawSession.set_plot(buildRawPlotFromSnapshot(snapshot));
+  async setPlot(snapshot: PlotSnapshot, options: NotebookSetPlotOptions = {}): Promise<void> {
+    if (this.#disposed) {
+      return;
+    }
+
+    const keepView = Boolean(options.keepView) && this.hasPlot();
+    if (keepView) {
+      this.#flushPendingInput();
+    } else {
+      this.#clearPendingInput();
+    }
+
+    const rawPlot = new JsPlot();
+    try {
+      applySnapshot(rawPlot, snapshot);
+      if (keepView) this.#rawSession.set_plot_keep_view(rawPlot);
+      else this.#rawSession.set_plot(rawPlot);
+    } finally {
+      rawPlot.free();
+    }
   }
 
   resize(width?: number, height?: number, scaleFactor?: number): void {
+    if (this.#disposed) {
+      return;
+    }
+
     const nextMetrics =
       typeof width === "number" && typeof height === "number" && typeof scaleFactor === "number"
         ? { width, height, scaleFactor }
         : getCanvasMetrics(this.#canvas);
 
+    if (
+      nextMetrics.width === this.#lastWidth &&
+      nextMetrics.height === this.#lastHeight &&
+      Math.abs(nextMetrics.scaleFactor - this.#lastScaleFactor) < 1e-6
+    ) {
+      return;
+    }
+
+    this.#flushPendingInput();
+    this.#lastWidth = nextMetrics.width;
+    this.#lastHeight = nextMetrics.height;
+    this.#lastScaleFactor = nextMetrics.scaleFactor;
     this.#rawSession.resize(nextMetrics.width, nextMetrics.height, nextMetrics.scaleFactor);
   }
 
   render(): void {
-    if (!this.hasPlot()) {
+    if (this.#disposed || !this.hasPlot()) {
       return;
     }
 
+    this.#flushPendingInput();
     this.#rawSession.render();
   }
 
-  pointerDown(x: number, y: number, button: number): void {
-    if (!this.hasPlot()) {
+  resetView(): void {
+    if (this.#disposed || !this.hasPlot()) {
       return;
     }
 
+    this.#clearPendingInput();
+    this.#rawSession.reset_view();
+  }
+
+  pointerDown(x: number, y: number, button: number): void {
+    if (this.#disposed || !this.hasPlot()) {
+      return;
+    }
+
+    this.#flushPendingInput();
     this.#rawSession.pointer_down(x, y, button);
   }
 
   pointerMove(x: number, y: number): void {
-    if (!this.hasPlot()) {
+    if (this.#disposed || !this.hasPlot()) {
       return;
     }
 
-    this.#rawSession.pointer_move(x, y);
+    if (this.#pendingWheel) this.#flushPendingInput();
+    this.#pendingMove = { x, y };
+    this.#scheduler.request();
   }
 
   pointerUp(x: number, y: number, button: number): void {
-    if (!this.hasPlot()) {
+    if (this.#disposed || !this.hasPlot()) {
       return;
     }
 
-    this.#rawSession.pointer_up(x, y, button);
+    try {
+      this.#flushPendingInput();
+    } finally {
+      this.#rawSession.pointer_up(x, y, button);
+    }
   }
 
   pointerLeave(): void {
-    if (!this.hasPlot()) {
+    if (this.#disposed || !this.hasPlot()) {
       return;
     }
 
+    this.#pendingMove = null;
+    if (this.#pendingWheel === null) {
+      this.#scheduler.cancel();
+    }
     this.#rawSession.pointer_leave();
   }
 
   wheel(deltaY: number, x: number, y: number): void {
-    if (!this.hasPlot()) {
+    if (this.#disposed || !this.hasPlot()) {
       return;
     }
 
-    this.#rawSession.wheel(deltaY, x, y);
+    // Opposite deltas may not cancel at a zoom limit. The raw session
+    // also clamps each wheel command to ten 120-unit steps.
+    if (
+      this.#pendingWheel &&
+      (this.#pendingWheel.x !== x ||
+        this.#pendingWheel.y !== y ||
+        this.#pendingWheel.deltaY * deltaY < 0 ||
+        Math.abs(this.#pendingWheel.deltaY + deltaY) > 1200)
+    ) {
+      this.#flushPendingInput();
+    }
+    this.#pendingWheel ??= { deltaY: 0, x, y };
+    this.#pendingWheel.deltaY += deltaY;
+    this.#scheduler.request();
   }
 
   async exportPng(): Promise<Uint8Array> {
+    if (this.#disposed) {
+      throw new Error("notebook session has been disposed");
+    }
     if (!this.hasPlot()) {
       throw new Error("no plot is attached to this session");
     }
 
+    this.#flushPendingInput();
     return this.#rawSession.export_png();
   }
 
   async exportSvg(): Promise<string> {
+    if (this.#disposed) {
+      throw new Error("notebook session has been disposed");
+    }
     if (!this.hasPlot()) {
       throw new Error("no plot is attached to this session");
     }
 
+    this.#flushPendingInput();
     return this.#rawSession.export_svg();
   }
 
   dispose(): void {
+    if (this.#disposed) {
+      return;
+    }
+
+    this.#disposed = true;
+    this.#clearPendingInput();
+    this.#scheduler.dispose();
+
     for (const dispose of this.#cleanup.splice(0)) {
       dispose();
     }
 
-    this.#rawSession.destroy();
+    try {
+      this.#rawSession.destroy();
+    } finally {
+      if (typeof this.#rawSession.free === "function") {
+        this.#rawSession.free();
+      }
+    }
   }
 }
 
@@ -491,5 +771,6 @@ export async function createNotebookCanvasSession(
   canvas: HTMLCanvasElement,
   options: NotebookCanvasSessionOptions = {},
 ): Promise<NotebookCanvasSession> {
+  await ensureRawModuleInitializedAsync();
   return new NotebookCanvasSession(canvas, options);
 }
