@@ -1980,6 +1980,26 @@ fn test_inflight_dirty_marks_survive_render_clear() {
 }
 
 #[test]
+fn delayed_notification_does_not_invalidate_an_already_rendered_change() {
+    let plot: Plot = Plot::new().line(&[0.0, 1.0], &[0.0, 1.0]).into();
+    let session = plot.prepare_interactive();
+    let before = session.render_to_surface_stamped(render_target()).unwrap();
+    let revision = session.change_revision();
+
+    // A renderer may run after the mutation releases its locks but before
+    // the mutating thread dispatches the corresponding notification.
+    session.record_mutation(&[DirtyDomain::Overlay]);
+    assert!(!session.is_render_stamp_current(before.render_stamp()));
+    let after = session.render_to_surface_stamped(render_target()).unwrap();
+    assert!(session.is_render_stamp_current(after.render_stamp()));
+
+    session.inner.change_hub.notify();
+    assert!(session.change_revision() > revision);
+    assert!(session.is_render_stamp_current(after.render_stamp()));
+    assert!(!session.is_render_stamp_current(before.render_stamp()));
+}
+
+#[test]
 fn test_state_mutation_and_dirty_publication_are_atomic_to_render_snapshot() {
     let plot: Plot = Plot::new()
         .line(&[0.0, 1.0, 2.0], &[0.0, 1.0, 4.0])
@@ -3484,6 +3504,229 @@ fn test_large_dataset_surface_frames_render_without_blackout() {
         .render_to_surface(render_target())
         .expect("large bar surface frame should render");
     assert_surface_base_visually_sane("large bar", bar_frame.layers.base.as_ref());
+}
+
+#[test]
+fn streaming_preserves_native_and_straight_alpha_across_appends() {
+    for alpha in [0, 128, 255] {
+        let stream = StreamingXY::new(16);
+        stream.push_many([(1.0, 1.0), (2.0, 2.0)]);
+        let plot: Plot = Plot::new()
+            .theme(Theme {
+                background: Color::from_rgba(64, 100, 120, alpha),
+                ..Theme::default()
+            })
+            .line_streaming(&stream)
+            .xlim(0.0, 10.0)
+            .ylim(0.0, 10.0)
+            .into();
+        let session = plot.prepare_interactive();
+        let target = layered_image_target();
+        let first = session.render_layers_stamped(target).unwrap().base;
+        for step in 3..=6 {
+            stream.push(step as f64, 3.0);
+            let frame = session.render_layers_stamped(target).unwrap();
+            assert!(frame.layer_state.used_incremental_data);
+            assert_eq!(frame.base.alpha_mode(), AlphaMode::Premultiplied);
+            assert!(!frame.base.has_straight_view());
+            assert_eq!(&frame.base.pixels()[..4], &first.pixels()[..4]);
+            assert_eq!(&frame.base.image().pixels[..4], &first.image().pixels[..4]);
+        }
+    }
+}
+
+#[test]
+fn streaming_respects_series_and_foreground_draw_order() {
+    for foreground in ["later series", "stream", "annotation", "legend"] {
+        let stream = StreamingXY::new(16);
+        stream.push_many([(1.0, 5.0), (2.0, 5.0)]);
+        let vertical = |plot: Plot| {
+            plot.line(&[5.0, 5.0], &[1.0, 9.0])
+                .color(Color::BLUE)
+                .line_width(10.0)
+                .into_plot()
+        };
+        let mut plot = Plot::new();
+        if foreground == "stream" {
+            plot = vertical(plot);
+        }
+        let line = plot
+            .line_streaming(&stream)
+            .color(Color::RED)
+            .line_width(10.0);
+        let plot = match foreground {
+            "later series" => vertical(line.into_plot()),
+            "annotation" => line
+                .into_plot()
+                .vline_styled(5.0, Color::BLUE, 10.0, LineStyle::Solid),
+            "legend" => line
+                .label("stream")
+                .legend(crate::core::LegendPosition::Center)
+                .into_plot(),
+            _ => line.into_plot(),
+        }
+        .xlim(0.0, 10.0)
+        .ylim(0.0, 10.0);
+        let session = plot.prepare_interactive();
+        session.render_to_surface(render_target()).unwrap();
+        stream.push(8.0, 5.0);
+        let frame = session.render_to_surface(render_target()).unwrap();
+        let fresh = plot
+            .prepare_interactive()
+            .render_to_surface(render_target())
+            .unwrap();
+        assert_eq!(
+            frame.layer_state.used_incremental_data,
+            foreground == "stream"
+        );
+        let point = session
+            .data_to_screen(ViewportPoint::new(5.0, 5.0))
+            .unwrap()
+            .unwrap();
+        let pixel = (point.y as usize * frame.layers.base.width as usize + point.x as usize) * 4;
+        assert_eq!(
+            &frame.layers.base.pixels[pixel..pixel + 4],
+            &fresh.layers.base.pixels[pixel..pixel + 4],
+            "{foreground}"
+        );
+        if foreground != "stream" {
+            assert!(
+                frame.layers.base.pixels == fresh.layers.base.pixels,
+                "{foreground}"
+            );
+        }
+    }
+}
+
+#[test]
+fn streaming_append_preserves_inward_ticks_and_spines() {
+    for scatter in [false, true] {
+        let stream = StreamingXY::new(16);
+        stream.push_many([(2.0, 4.0), (4.0, 4.0)]);
+        let mut plot = if scatter {
+            Plot::new()
+                .scatter_streaming(&stream)
+                .color(Color::RED)
+                .marker_size(12.0)
+                .into_plot()
+        } else {
+            Plot::new()
+                .line_streaming(&stream)
+                .color(Color::RED)
+                .line_width(4.0)
+                .into_plot()
+        }
+        .xlim(0., 10.)
+        .ylim(0., 10.)
+        .tick_direction_inside();
+        // The line reaches the long inward tick but stops short of the spine.
+        // The scatter marker straddles the spine itself.
+        plot.display.config.lines.tick_length = 24.0;
+        let session = plot.prepare_interactive();
+        session.render_to_surface(render_target()).unwrap();
+        stream.push(if scatter { 10.0 } else { 9.7 }, 4.0);
+        let appended = session.render_to_surface(render_target()).unwrap();
+        let fresh = plot
+            .prepare_interactive()
+            .render_to_surface(render_target())
+            .unwrap();
+        assert!(!appended.layer_state.used_incremental_data);
+        assert!(appended.layers.base.pixels == fresh.layers.base.pixels);
+    }
+}
+
+#[test]
+fn streaming_subpixel_append_near_axis_stays_incremental_when_no_ink_changes() {
+    let stream = StreamingXY::new(16);
+    stream.push_many([(0., 0.4), (999_999., 0.4)]);
+    let plot: Plot = Plot::new()
+        .line_streaming(&stream)
+        .xlim(0., 1_000_064.)
+        .ylim(0., 1.)
+        .into();
+    let session = plot.prepare_interactive();
+    let first = session.render_to_surface(render_target()).unwrap();
+    stream.push(1_000_001., 0.4);
+    let appended = session.render_to_surface(render_target()).unwrap();
+    assert!(appended.layer_state.used_incremental_data);
+    assert!(first.layers.base.pixels == appended.layers.base.pixels);
+}
+
+#[test]
+fn streaming_sessions_retain_displayed_blocks_through_batched_appends_and_replacement() {
+    let stream = StreamingXY::new(4096);
+    stream.push_many((0..1024).map(|i| (i as f64, 1.0)));
+    let plot: Plot = Plot::new()
+        .scatter_streaming(&stream)
+        .xlim(0.0, 4096.0)
+        .ylim(0.0, 5.0)
+        .into();
+    let first = plot.prepare_interactive();
+    let second = plot.prepare_interactive();
+    let target = layered_image_target();
+    first.render_layers_stamped(target).unwrap();
+    second.render_layers_stamped(target).unwrap();
+    stream.push_many((1024..1536).map(|i| (i as f64, 2.0)));
+    assert!(
+        first
+            .render_layers_stamped(target)
+            .unwrap()
+            .layer_state
+            .used_incremental_data
+    );
+    stream.push(2400.0, 3.0);
+    assert!(
+        first
+            .render_layers_stamped(target)
+            .unwrap()
+            .layer_state
+            .used_incremental_data
+    );
+    assert!(
+        second
+            .render_layers_stamped(target)
+            .unwrap()
+            .layer_state
+            .used_incremental_data
+    );
+    stream.push(3200.0, 4.0);
+    let last = first
+        .data_to_screen(ViewportPoint::new(2400.0, 3.0))
+        .unwrap()
+        .unwrap();
+    let pending = first
+        .data_to_screen(ViewportPoint::new(3200.0, 4.0))
+        .unwrap()
+        .unwrap();
+    for session in [&first, &second] {
+        assert_eq!(session.hit_test(pending), HitResult::None);
+        assert!(matches!(
+            session.hit_test(last),
+            HitResult::SeriesPoint {
+                point_index: 1536,
+                ..
+            }
+        ));
+    }
+    let mut resized = target;
+    resized.size_px = (400, 300);
+    assert!(
+        !first
+            .render_layers_stamped(resized)
+            .unwrap()
+            .layer_state
+            .used_incremental_data
+    );
+    assert_eq!(second.hit_test(pending), HitResult::None);
+    stream.replace([(50.0, 2.0), (60.0, 2.0)]);
+    assert!(
+        !second
+            .render_layers_stamped(target)
+            .unwrap()
+            .layer_state
+            .used_incremental_data
+    );
+    assert_eq!(second.hit_test(last), HitResult::None);
 }
 
 #[test]

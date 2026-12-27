@@ -1533,10 +1533,61 @@ impl SeriesType {
     }
 }
 
+/// A displayed lane keeps completed blocks immutable. Appending shares the
+/// history, while a full draw or hit index can still request a contiguous slice.
+#[derive(Debug)]
+pub(crate) struct StreamingLane {
+    blocks: Vec<Arc<Vec<f64>>>,
+    joined: std::sync::OnceLock<Vec<f64>>,
+}
+
+impl StreamingLane {
+    pub(super) fn capture(previous: Option<&Self>, mut values: Vec<f64>) -> Arc<Self> {
+        let mut blocks = previous.map(|lane| lane.blocks.clone()).unwrap_or_default();
+        // Bound the number of block handles even on one-point updates. A large
+        // initial capture stays in one block and is never copied on append.
+        if let Some(last) = blocks.last()
+            && last.len() < 512
+        {
+            let mut combined = Vec::with_capacity(last.len() + values.len());
+            combined.extend_from_slice(last);
+            combined.append(&mut values);
+            values = combined;
+            blocks.pop();
+        }
+        blocks.push(Arc::new(values));
+        Arc::new(Self {
+            blocks,
+            joined: std::sync::OnceLock::new(),
+        })
+    }
+
+    pub(super) fn values(&self) -> &[f64] {
+        if let [only] = self.blocks.as_slice() {
+            return only;
+        }
+        self.joined.get_or_init(|| {
+            let mut values = Vec::with_capacity(self.blocks.iter().map(|block| block.len()).sum());
+            for block in &self.blocks {
+                values.extend_from_slice(block);
+            }
+            values
+        })
+    }
+
+    pub(super) fn appended(&self, count: usize) -> Option<(Option<f64>, &[f64])> {
+        let (last, previous) = self.blocks.split_last()?;
+        let split = last.len().checked_sub(count)?;
+        let prior = last[..split].last().or_else(|| previous.last()?.last());
+        Some((prior.copied(), &last[split..]))
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum ResolvedData<'a> {
     Cow(Cow<'a, [f64]>),
     Shared(Arc<[f64]>),
+    Streaming(Arc<StreamingLane>),
 }
 
 impl<'a> ResolvedData<'a> {
@@ -1556,6 +1607,7 @@ impl<'a> ResolvedData<'a> {
             Self::Cow(Cow::Borrowed(_)) => None,
             Self::Cow(Cow::Owned(data)) => Some(Arc::from(data.clone())),
             Self::Shared(data) => Some(Arc::clone(data)),
+            Self::Streaming(_) => None,
         }
     }
 }
@@ -1565,6 +1617,7 @@ impl AsRef<[f64]> for ResolvedData<'_> {
         match self {
             Self::Cow(data) => data.as_ref(),
             Self::Shared(data) => data.as_ref(),
+            Self::Streaming(lane) => lane.values(),
         }
     }
 }
@@ -1613,10 +1666,11 @@ pub(crate) enum ResolvedSeries<'a> {
     Other(&'a SeriesType),
 }
 
+#[derive(Clone, Debug)]
 pub(crate) struct ResolvedStreamingPair {
     pub(super) source: StreamingXY,
-    pub(super) x: Arc<[f64]>,
-    pub(super) y: Arc<[f64]>,
+    pub(super) x: Arc<StreamingLane>,
+    pub(super) y: Arc<StreamingLane>,
     pub(super) watermark: crate::data::observable::StreamingXYRenderWatermark,
 }
 
@@ -1809,6 +1863,25 @@ impl Default for TickConfig {
             xtick_rotation: crate::render::skia::XTickRotation::Auto,
         }
     }
+}
+
+#[test]
+fn streaming_append_shares_the_displayed_prefix_until_a_slice_is_requested() -> Result<()> {
+    let stream = StreamingXY::new(4096);
+    stream.push_many((0..2048).map(|i| (i as f64, 1.0)));
+    let plot = Plot::new().line_streaming(&stream).into_plot();
+    let first = plot.resolve_frame(0.0)?;
+    stream.push(2048.0, 2.0);
+    let next = plot.resolve_frame_after(0.0, &first.paired_acknowledgements)?;
+    let prefix = &first.paired_acknowledgements[0].x;
+    let extended = &next.paired_acknowledgements[0].x;
+
+    assert!(Arc::ptr_eq(&prefix.blocks[0], &extended.blocks[0]));
+    assert_eq!(extended.appended(1), Some((Some(2047.0), &[2048.0][..])));
+    assert!(extended.joined.get().is_none());
+    assert_eq!(extended.values().len(), 2049);
+    assert_eq!(prefix.values().len(), 2048);
+    Ok(())
 }
 
 #[cfg(test)]

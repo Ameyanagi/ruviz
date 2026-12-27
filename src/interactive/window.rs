@@ -222,7 +222,7 @@ impl InteractiveWindow {
     }
 
     /// Create new interactive window
-    pub async fn new(plot: Plot, title: &str, width: u32, height: u32) -> Result<Self> {
+    pub async fn new(_plot: Plot, title: &str, width: u32, height: u32) -> Result<Self> {
         let renderer = RealTimeRenderer::new().await?;
         // Set up data bounds based on plot data
         // In real implementation, would analyze plot data to determine bounds
@@ -665,10 +665,10 @@ impl InteractiveWindow {
         let viewport_available = snapshot.is_some();
         let mut entries = Vec::new();
 
-        let mut push_entry = |entries: &mut Vec<ContextMenuEntry>,
-                              kind: ContextMenuEntryKind,
-                              label: &str,
-                              enabled: bool| {
+        let push_entry = |entries: &mut Vec<ContextMenuEntry>,
+                          kind: ContextMenuEntryKind,
+                          label: &str,
+                          enabled: bool| {
             entries.push(ContextMenuEntry {
                 kind,
                 label: label.to_string(),
@@ -676,7 +676,7 @@ impl InteractiveWindow {
                 bounds: None,
             });
         };
-        let mut push_separator = |entries: &mut Vec<ContextMenuEntry>| {
+        let push_separator = |entries: &mut Vec<ContextMenuEntry>| {
             if !entries.is_empty()
                 && !matches!(
                     entries.last().map(|entry| &entry.kind),
@@ -1255,9 +1255,7 @@ impl InteractiveWindow {
         self.reset_pointer_state();
 
         if let ActiveDrag::LeftPan {
-            anchor_px,
-            crossed_threshold,
-            ..
+            crossed_threshold, ..
         } = active_drag
             && !crossed_threshold
             && self.plot_area_contains(position)?

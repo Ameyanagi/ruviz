@@ -148,6 +148,16 @@ pub trait Encoder: Send {
     /// This consumes the encoder and must be called to produce valid output.
     fn finalize(self: Box<Self>) -> Result<()>;
 
+    /// Inform the encoder of the target framerate.
+    ///
+    /// Encoders that support variable per-frame timing (e.g. GIF) use this
+    /// to compute accurate delays via cumulative rounding. The default
+    /// implementation is a no-op for formats that derive timing from
+    /// container metadata or constant-rate streams.
+    fn set_framerate(&mut self, _fps: f64) -> Result<()> {
+        Ok(())
+    }
+
     /// Get supported file extensions for this encoder
     fn extensions(&self) -> &[&str];
 

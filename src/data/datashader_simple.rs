@@ -281,7 +281,7 @@ impl DataShader {
     }
 
     /// Create canvas size recommendation based on data points and dimensions
-    pub fn create_canvas(point_count: usize, width: usize, height: usize) -> (usize, usize) {
+    pub fn create_canvas(_point_count: usize, width: usize, height: usize) -> (usize, usize) {
         // For simplicity, just return the given dimensions
         // In a more sophisticated implementation, this could adjust canvas size based on point density
         (width, height)

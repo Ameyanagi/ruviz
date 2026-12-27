@@ -104,7 +104,15 @@ impl VideoConfig {
         Ok(())
     }
 
-    /// Get frame delay in centiseconds (for GIF)
+    /// Get the uniform frame delay in centiseconds (for GIF).
+    ///
+    /// Returns the nearest centisecond delay for the configured framerate.
+    /// This uniform value is exact for rates that divide evenly into 100
+    /// (e.g. 10, 25, 50 fps) but introduces cumulative drift at other
+    /// rates (e.g. 30 fps produces 30 ms per frame instead of 33.3 ms).
+    ///
+    /// When encoding through [`VideoStream`], the GIF encoder uses
+    /// cumulative rounding instead, which eliminates this drift.
     pub fn frame_delay_cs(&self) -> u16 {
         if self.framerate == 0 {
             return 0;
@@ -316,7 +324,8 @@ impl VideoStream {
     /// Create a new video stream with the given output path and config
     pub fn new<P: AsRef<Path>>(path: P, config: VideoConfig) -> Result<Self> {
         config.validate()?;
-        let encoder = create_encoder_for_codec(path.as_ref(), config.quality, config.codec)?;
+        let mut encoder = create_encoder_for_codec(path.as_ref(), config.quality, config.codec)?;
+        encoder.set_framerate(config.framerate as f64)?;
 
         Ok(Self {
             encoder,
@@ -467,5 +476,43 @@ mod tests {
             VideoStream::new("animation.gif", config),
             Err(PlottingError::UnsupportedOperation { .. })
         ));
+    }
+
+    #[test]
+    fn video_stream_propagates_framerate_to_gif_encoder() {
+        use tempfile::tempdir;
+
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("stream_fps.gif");
+
+        let config = VideoConfig::new()
+            .dimensions(2, 2)
+            .framerate(30)
+            .codec(Codec::Gif);
+        let mut stream = VideoStream::new(&path, config).unwrap();
+
+        let rgb = vec![128u8; 2 * 2 * 3];
+        for i in 0..6u64 {
+            let tick = Tick::new(
+                i,
+                i as f64 / 30.0,
+                1.0 / 30.0,
+                crate::animation::TickState::Recording,
+            );
+            stream.record_frame(&rgb, &tick).unwrap();
+        }
+        stream.save().unwrap();
+
+        // Decode and verify cumulative-rounded delays
+        let file = std::fs::File::open(&path).unwrap();
+        let mut decoder = gif::DecodeOptions::new();
+        decoder.set_color_output(gif::ColorOutput::RGBA);
+        let mut reader = decoder.read_info(file).unwrap();
+        let mut delays = Vec::new();
+        while let Some(frame) = reader.read_next_frame().unwrap() {
+            delays.push(frame.delay);
+        }
+        // 30 fps cumulative: 3, 4, 3, 3, 4, 3 (total 20 cs = 200ms)
+        assert_eq!(delays, vec![3, 4, 3, 3, 4, 3]);
     }
 }

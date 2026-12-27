@@ -1,16 +1,14 @@
 use std::fmt;
-use std::mem::ManuallyDrop;
 use std::ops::{Deref, DerefMut, Index, IndexMut};
 use std::ptr;
 use std::slice::{Iter, IterMut};
 
-use super::memory_pool::SharedMemoryPool;
+use super::memory_pool::{PooledBuffer, SharedMemoryPool};
 
 /// A Vec-like container that uses pooled memory for efficient allocation.
 pub struct PooledVec<T> {
-    buffer: Vec<T>,
+    buffer: PooledBuffer<T>,
     pool: SharedMemoryPool<T>,
-    recycle_on_drop: bool,
 }
 
 impl<T> PooledVec<T> {
@@ -21,12 +19,9 @@ impl<T> PooledVec<T> {
 
     /// Create a new PooledVec with specified initial capacity.
     pub fn with_capacity(capacity: usize, pool: SharedMemoryPool<T>) -> Self {
-        let mut vec = pool.acquire(capacity).into_inner();
-        vec.clear();
         Self {
-            buffer: vec,
+            buffer: pool.acquire(capacity),
             pool,
-            recycle_on_drop: true,
         }
     }
 
@@ -53,14 +48,12 @@ impl<T> PooledVec<T> {
     }
 
     pub fn push(&mut self, value: T) {
-        if self.buffer.len() == self.buffer.capacity() {
-            self.grow();
-        }
-        self.buffer.push(value);
+        self.reserve(1);
+        self.buffer.vec_mut().push(value);
     }
 
     pub fn pop(&mut self) -> Option<T> {
-        self.buffer.pop()
+        self.buffer.vec_mut().pop()
     }
 
     pub fn extend_from_slice(&mut self, other: &[T])
@@ -68,7 +61,7 @@ impl<T> PooledVec<T> {
         T: Clone,
     {
         self.reserve(other.len());
-        self.buffer.extend_from_slice(other);
+        self.buffer.vec_mut().extend_from_slice(other);
     }
 
     pub fn reserve(&mut self, additional: usize) {
@@ -79,7 +72,7 @@ impl<T> PooledVec<T> {
     }
 
     pub fn clear(&mut self) {
-        self.buffer.clear();
+        self.buffer.vec_mut().clear();
     }
 
     pub fn as_slice(&self) -> &[T] {
@@ -94,16 +87,19 @@ impl<T> PooledVec<T> {
         self.buffer.as_ptr()
     }
 
+    /// The pointer is valid only while the allocation is exclusively held.
+    /// Stop using it before growth, conversion, or return to the pool.
     pub fn as_mut_ptr(&mut self) -> *mut T {
         self.buffer.as_mut_ptr()
     }
 
     pub fn insert(&mut self, index: usize, element: T) {
-        self.buffer.insert(index, element);
+        self.reserve(1);
+        self.buffer.vec_mut().insert(index, element);
     }
 
     pub fn remove(&mut self, index: usize) -> T {
-        self.buffer.remove(index)
+        self.buffer.vec_mut().remove(index)
     }
 
     pub fn resize(&mut self, new_len: usize, value: T)
@@ -117,7 +113,7 @@ impl<T> PooledVec<T> {
     }
 
     pub fn truncate(&mut self, len: usize) {
-        self.buffer.truncate(len);
+        self.buffer.vec_mut().truncate(len);
     }
 
     pub fn iter(&self) -> Iter<'_, T> {
@@ -128,20 +124,11 @@ impl<T> PooledVec<T> {
         self.buffer.iter_mut()
     }
 
-    fn grow(&mut self) {
-        let new_capacity = (self.capacity() * 2).max(8);
-        self.grow_to(new_capacity);
-    }
-
     fn grow_to(&mut self, min_capacity: usize) {
         let target = min_capacity.max(self.capacity().saturating_mul(2)).max(8);
-        let mut new_vec = self.pool.acquire(target).into_inner();
-        new_vec.clear();
-        new_vec.reserve(self.buffer.len());
-        new_vec.append(&mut self.buffer);
-
-        let old_vec = std::mem::replace(&mut self.buffer, new_vec);
-        self.pool.release_vec(old_vec);
+        let mut new_buffer = self.pool.acquire(target);
+        new_buffer.vec_mut().append(self.buffer.vec_mut());
+        self.buffer = new_buffer;
     }
 }
 
@@ -173,18 +160,6 @@ impl<T> IndexMut<usize> for PooledVec<T> {
     }
 }
 
-impl<T> Drop for PooledVec<T> {
-    fn drop(&mut self) {
-        if !self.recycle_on_drop {
-            return;
-        }
-
-        let mut vec = Vec::new();
-        std::mem::swap(&mut vec, &mut self.buffer);
-        self.pool.release_vec(vec);
-    }
-}
-
 impl<T: Clone> Clone for PooledVec<T> {
     fn clone(&self) -> Self {
         Self::from_slice(self.as_slice(), self.pool.clone())
@@ -210,9 +185,15 @@ impl<T> IntoIterator for PooledVec<T> {
     type IntoIter = PooledVecIntoIter<T>;
 
     fn into_iter(mut self) -> Self::IntoIter {
-        let owned = std::mem::take(&mut self.buffer);
-        self.recycle_on_drop = false;
-        PooledVecIntoIter::new(owned, self.pool.clone())
+        let len = self.len();
+        // SAFETY: the iterator takes responsibility for all initialized
+        // elements. The buffer retains its lease and owns the allocation.
+        unsafe { self.buffer.vec_mut().set_len(0) };
+        PooledVecIntoIter {
+            buffer: self.buffer,
+            len,
+            next_index: 0,
+        }
     }
 }
 
@@ -235,28 +216,9 @@ impl<'a, T> IntoIterator for &'a mut PooledVec<T> {
 }
 
 pub struct PooledVecIntoIter<T> {
-    ptr: *mut T,
+    buffer: PooledBuffer<T>,
     len: usize,
-    cap: usize,
     next_index: usize,
-    pool: Option<SharedMemoryPool<T>>,
-}
-
-impl<T> PooledVecIntoIter<T> {
-    fn new(buffer: Vec<T>, pool: SharedMemoryPool<T>) -> Self {
-        let mut buffer = ManuallyDrop::new(buffer);
-        let len = buffer.len();
-        let cap = buffer.capacity();
-        let ptr = buffer.as_mut_ptr();
-
-        Self {
-            ptr,
-            len,
-            cap,
-            next_index: 0,
-            pool: Some(pool),
-        }
-    }
 }
 
 impl<T> Iterator for PooledVecIntoIter<T> {
@@ -268,7 +230,7 @@ impl<T> Iterator for PooledVecIntoIter<T> {
         }
 
         // SAFETY: `next_index` is always < len, each element is moved out at most once.
-        let item = unsafe { self.ptr.add(self.next_index).read() };
+        let item = unsafe { self.buffer.as_mut_ptr().add(self.next_index).read() };
         self.next_index += 1;
         Some(item)
     }
@@ -284,23 +246,11 @@ impl<T> ExactSizeIterator for PooledVecIntoIter<T> {}
 impl<T> Drop for PooledVecIntoIter<T> {
     fn drop(&mut self) {
         // SAFETY: unread elements are dropped exactly once; consumed elements were moved out by `next`.
-        // Reconstructing `Vec` with len=0 preserves allocation for recycling back to the pool.
         unsafe {
-            let remaining = self.len.saturating_sub(self.next_index);
-            if remaining > 0 {
-                ptr::drop_in_place(ptr::slice_from_raw_parts_mut(
-                    self.ptr.add(self.next_index),
-                    remaining,
-                ));
-            }
-
-            let recycle = Vec::from_raw_parts(self.ptr, 0, self.cap);
-
-            if let Some(pool) = self.pool.take() {
-                pool.release_vec(recycle);
-            } else {
-                drop(recycle);
-            }
+            ptr::drop_in_place(ptr::slice_from_raw_parts_mut(
+                self.buffer.as_mut_ptr().add(self.next_index),
+                self.len - self.next_index,
+            ));
         }
     }
 }
@@ -310,17 +260,14 @@ impl<T> From<Vec<T>> for PooledVec<T> {
         let pool = SharedMemoryPool::new(vec.len().max(16));
         let mut pooled = Self::with_capacity(vec.len(), pool);
         // Keep pool tracking coherent by moving elements into pool-backed storage.
-        pooled.buffer.extend(vec);
+        pooled.buffer.vec_mut().extend(vec);
         pooled
     }
 }
 
 impl<T> From<PooledVec<T>> for Vec<T> {
-    fn from(mut pooled_vec: PooledVec<T>) -> Self {
-        pooled_vec.recycle_on_drop = false;
-        let mut out = Vec::new();
-        std::mem::swap(&mut out, &mut pooled_vec.buffer);
-        out
+    fn from(pooled_vec: PooledVec<T>) -> Self {
+        pooled_vec.buffer.into_inner()
     }
 }
 
@@ -392,6 +339,37 @@ mod tests {
     }
 
     #[test]
+    fn insert_into_full_vector_recycles_both_buffers() {
+        let pool = SharedMemoryPool::new(1);
+        let mut vec = PooledVec::from_slice(&[1], pool.clone());
+        let old = vec.capacity();
+        vec.insert(0, 2);
+        let new = vec.capacity();
+        assert_eq!(vec.as_slice(), &[2, 1]);
+        assert_eq!(pool.statistics().in_use_count, 1);
+        assert_eq!(pool.statistics().total_capacity, old + new);
+        drop(vec);
+        let stats = pool.statistics();
+        assert_eq!(stats.in_use_count, 0);
+        assert_eq!(stats.available_count, 2);
+        assert_eq!(stats.total_capacity, old + new);
+        pool.shrink();
+        assert_eq!(pool.statistics().total_capacity, old);
+    }
+
+    #[test]
+    fn conversion_transfers_vector_out_of_pool() {
+        let pool = SharedMemoryPool::new(8);
+        let vec = PooledVec::from_slice(&[1, 2], pool.clone());
+        let owned = Vec::from(vec);
+        assert_eq!(owned, [1, 2]);
+        let stats = pool.statistics();
+        assert_eq!(stats.in_use_count, 0);
+        assert_eq!(stats.available_count, 0);
+        assert_eq!(stats.total_capacity, 0);
+    }
+
+    #[test]
     fn test_pooled_vec_insert_remove() {
         let pool = SharedMemoryPool::new(100);
         let mut vec = PooledVec::new(pool);
@@ -450,8 +428,9 @@ mod tests {
         assert_eq!(collected, vec![1, 2, 3, 4]);
 
         let stats = pool.statistics();
-        assert!(stats.available_count >= 1);
-        assert!(stats.total_capacity >= cap);
+        assert_eq!(stats.in_use_count, 0);
+        assert_eq!(stats.available_count, 1);
+        assert_eq!(stats.total_capacity, cap);
     }
 
     #[test]
@@ -464,11 +443,13 @@ mod tests {
         let mut iter = vec.into_iter();
         assert_eq!(iter.next(), Some(10));
         assert_eq!(iter.next(), Some(20));
+        assert_eq!(pool.statistics().in_use_count, 1);
         drop(iter);
 
         let stats = pool.statistics();
-        assert!(stats.available_count >= 1);
-        assert!(stats.total_capacity >= cap);
+        assert_eq!(stats.in_use_count, 0);
+        assert_eq!(stats.available_count, 1);
+        assert_eq!(stats.total_capacity, cap);
     }
 
     #[test]

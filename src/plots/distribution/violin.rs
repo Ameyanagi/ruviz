@@ -529,13 +529,7 @@ pub fn violin_polygon(
     let mut left_side = Vec::with_capacity(violin.kde.x.len());
     let mut right_side = Vec::with_capacity(violin.kde.x.len());
 
-    for (i, (&x, &d)) in violin
-        .kde
-        .x
-        .iter()
-        .zip(violin.kde.density.iter())
-        .enumerate()
-    {
+    for (&x, &d) in violin.kde.x.iter().zip(&violin.kde.density) {
         let width = d * scale;
 
         match config.orientation {

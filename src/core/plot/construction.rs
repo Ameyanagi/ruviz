@@ -615,6 +615,12 @@ impl Plot {
         self
     }
 
+    #[cfg(feature = "animation")]
+    pub(crate) fn clear_axis_limits(&mut self) {
+        self.layout.x_limits = None;
+        self.layout.y_limits = None;
+    }
+
     /// Set Y-axis limits (min, max)
     ///
     /// Passing descending bounds, such as `ylim(10.0, 0.0)`, preserves a
@@ -882,6 +888,10 @@ impl Plot {
     ///
     /// DPI only affects output resolution, not layout proportions.
     /// Higher DPI produces larger files with more detail.
+    ///
+    /// The Rust setter clamps values below 72 to 72 DPI. The Python and
+    /// TypeScript 2D APIs and their native and WebAssembly bindings reject
+    /// values below 72 before calling this setter.
     ///
     /// # Common values
     ///
@@ -1516,6 +1526,14 @@ impl Plot {
     }
 
     pub(super) fn resolve_frame(&self, time: f64) -> Result<ResolvedFrame<'_>> {
+        self.resolve_frame_after(time, &[])
+    }
+
+    pub(super) fn resolve_frame_after(
+        &self,
+        time: f64,
+        displayed: &[ResolvedStreamingPair],
+    ) -> Result<ResolvedFrame<'_>> {
         let style = self.resolve_style(time);
         let mut data_cache = Vec::new();
         let mut streaming_acknowledgements = Vec::new();
@@ -1534,11 +1552,20 @@ impl Plot {
                 let snapshot_index = if let Some(index) = snapshot_index {
                     index
                 } else {
-                    let (x, y, watermark) = stream.snapshot().into_parts();
+                    let append = displayed
+                        .iter()
+                        .find(|pair| pair.source.shares_source(stream))
+                        .and_then(|pair| {
+                            stream
+                                .snapshot_append_since(pair.watermark.sequence())
+                                .map(|delta| (Some(pair), delta))
+                        });
+                    let (previous, (x, y, watermark)) =
+                        append.unwrap_or_else(|| (None, stream.snapshot().into_parts()));
                     paired_acknowledgements.push(ResolvedStreamingPair {
                         source: stream.clone(),
-                        x: Arc::from(x),
-                        y: Arc::from(y),
+                        x: types::StreamingLane::capture(previous.map(|pair| pair.x.as_ref()), x),
+                        y: types::StreamingLane::capture(previous.map(|pair| pair.y.as_ref()), y),
                         watermark,
                     });
                     paired_acknowledgements.len() - 1
@@ -1548,12 +1575,12 @@ impl Plot {
                 let y = Arc::clone(&snapshot.y);
                 resolved.push(match &series.series_type {
                     SeriesType::Line { .. } => ResolvedSeries::Line {
-                        x: ResolvedData::shared(x),
-                        y: ResolvedData::shared(y),
+                        x: ResolvedData::Streaming(x),
+                        y: ResolvedData::Streaming(y),
                     },
                     SeriesType::Scatter { .. } => ResolvedSeries::Scatter {
-                        x: ResolvedData::shared(x),
-                        y: ResolvedData::shared(y),
+                        x: ResolvedData::Streaming(x),
+                        y: ResolvedData::Streaming(y),
                     },
                     _ => unreachable!("live paired source is only used by line/scatter"),
                 });

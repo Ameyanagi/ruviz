@@ -1,6 +1,15 @@
 use super::*;
 
+#[cfg(test)]
 pub(super) fn compose_images(base: &Image, overlay: &Image) -> Image {
+    compose_overlay_region(base, overlay, None)
+}
+
+pub(super) fn compose_overlay_region(
+    base: &Image,
+    overlay: &Image,
+    bounds: Option<tiny_skia::IntRect>,
+) -> Image {
     debug_assert_eq!(
         (base.width, base.height),
         (overlay.width, overlay.height),
@@ -10,15 +19,24 @@ pub(super) fn compose_images(base: &Image, overlay: &Image) -> Image {
         .pixels_in_alpha_mode(crate::core::plot::AlphaMode::Straight)
         .into_owned();
     let overlay_pixels = overlay.pixels_in_alpha_mode(crate::core::plot::AlphaMode::Straight);
-    for (dst, src) in pixels
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(overlay_pixels.as_chunks::<4>().0.iter())
-    {
-        let destination = [dst[0], dst[1], dst[2], dst[3]];
-        let source = [src[0], src[1], src[2], src[3]];
-        dst.copy_from_slice(&crate::core::source_over_straight_rgba(destination, source));
+    let (columns, rows) = match bounds {
+        Some(rect) => (
+            rect.left() as usize..rect.right() as usize,
+            rect.top() as usize..rect.bottom() as usize,
+        ),
+        None => (0..base.width as usize, 0..base.height as usize),
+    };
+    for y in rows {
+        let start = (y * base.width as usize + columns.start) * 4;
+        let row = start..start + columns.len() * 4;
+        for (dst, src) in pixels[row.clone()]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(overlay_pixels[row].as_chunks::<4>().0.iter())
+        {
+            *dst = crate::core::source_over_straight_rgba(*dst, *src);
+        }
     }
     Image::new(base.width, base.height, pixels)
 }
@@ -31,123 +49,30 @@ pub(super) fn collect_streaming_draw_ops(
     scale_factor: f32,
     _time_seconds: f64,
 ) -> Result<Option<Vec<StreamingDrawOp>>> {
-    if !rendered_streams.generic_streams_allow_incremental(frame) {
+    // Appends paint onto a flattened frame. They are safe only for the
+    // topmost series, with no changing content below or foreground above.
+    let Some((series, below)) = plot.series_mgr.series.split_last() else {
         return Ok(None);
-    }
-
-    if plot
-        .display
-        .title
-        .as_ref()
-        .is_some_and(|title| title.is_reactive())
-        || plot
-            .display
-            .xlabel
-            .as_ref()
-            .is_some_and(|label| label.is_reactive())
-        || plot
-            .display
-            .ylabel
-            .as_ref()
-            .is_some_and(|label| label.is_reactive())
-        || plot
-            .series_mgr
-            .series
-            .iter()
-            .any(PlotSeries::has_reactive_style_sources)
+    };
+    if !series.has_live_streaming_pair()
+        || series.has_reactive_style_sources()
+        || below.iter().any(PlotSeries::is_reactive)
+        || !rendered_streams.generic_streams_allow_incremental(frame)
+        || plot.annotations.iter().any(Plot::is_overlay_annotation)
+        || (frame.style.legend.enabled && !plot.collect_legend_items().is_empty())
+        || series.x_errors.is_some()
+        || series.y_errors.is_some()
+        || series.density == Some(true)
+        || series.marker_edge.is_some()
+        || [
+            &plot.display.title,
+            &plot.display.xlabel,
+            &plot.display.ylabel,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|label| label.is_reactive())
     {
-        return Ok(None);
-    }
-
-    let prepared_plot = plot.prepared_frame_shell_with_style(size_px, scale_factor, &frame.style);
-    let mut draw_ops = Vec::new();
-    let mut saw_streaming_update = false;
-
-    for (series_index, series) in plot.series_mgr.series.iter().enumerate() {
-        let style = frame.style.series.get(series_index).ok_or_else(|| {
-            PlottingError::RenderError("resolved series style count mismatch".to_string())
-        })?;
-        let color = style
-            .color
-            .with_alpha((f32::from(style.color.a) / 255.0) * style.alpha);
-        let line_width_px = prepared_plot.line_width_px(style.line_width.unwrap_or(2.0));
-        let dash_pattern = style.line_style.clone();
-        let marker_style = style.marker_style.unwrap_or(MarkerStyle::Circle);
-        let marker_size = match series.series_type {
-            SeriesType::Scatter { .. } => style.marker_size.unwrap_or(10.0),
-            _ => style.marker_size.unwrap_or(8.0),
-        };
-        let marker_size_px = prepared_plot.line_width_px(marker_size);
-
-        match &series.series_type {
-            SeriesType::Line { x_data, y_data } => {
-                let Some(op) = streaming_draw_op(
-                    series,
-                    x_data,
-                    y_data,
-                    frame,
-                    rendered_streams,
-                    StreamingDrawKind::Line,
-                    color,
-                    line_width_px,
-                    dash_pattern,
-                    marker_style,
-                    marker_size_px,
-                )?
-                else {
-                    if series.series_type.is_reactive() {
-                        return Ok(None);
-                    }
-                    continue;
-                };
-                saw_streaming_update = true;
-                draw_ops.push(op);
-            }
-            SeriesType::Scatter { x_data, y_data } => {
-                let Some(op) = streaming_draw_op(
-                    series,
-                    x_data,
-                    y_data,
-                    frame,
-                    rendered_streams,
-                    StreamingDrawKind::Scatter,
-                    color,
-                    line_width_px,
-                    dash_pattern,
-                    marker_style,
-                    marker_size_px,
-                )?
-                else {
-                    if series.series_type.is_reactive() {
-                        return Ok(None);
-                    }
-                    continue;
-                };
-                saw_streaming_update = true;
-                draw_ops.push(op);
-            }
-            _ if series.series_type.is_reactive() => return Ok(None),
-            _ => {}
-        }
-    }
-
-    Ok(saw_streaming_update.then_some(draw_ops))
-}
-
-pub(super) fn streaming_draw_op(
-    series: &PlotSeries,
-    x_data: &PlotData,
-    y_data: &PlotData,
-    frame: &ResolvedFrame<'_>,
-    rendered_streams: &StreamingFrameWatermarks,
-    kind: StreamingDrawKind,
-    color: Color,
-    line_width_px: f32,
-    line_style: LineStyle,
-    marker_style: MarkerStyle,
-    marker_size_px: f32,
-) -> Result<Option<StreamingDrawOp>> {
-    if !matches!(x_data, PlotData::Streaming(_)) || !matches!(y_data, PlotData::Streaming(_)) {
         return Ok(None);
     }
     let Some(source) = series.streaming_source.as_ref() else {
@@ -164,7 +89,7 @@ pub(super) fn streaming_draw_op(
         rendered
             .source
             .shares_source(source)
-            .then_some(rendered.sequence)
+            .then_some(rendered.watermark.sequence())
     }) else {
         return Ok(None);
     };
@@ -176,61 +101,69 @@ pub(super) fn streaming_draw_op(
         return Ok(None);
     }
 
-    let x_values = snapshot.x.as_ref();
-    let y_values = snapshot.y.as_ref();
-    let len = x_values.len().min(y_values.len());
-    if len == 0 || appended_count > len {
+    let Some(((previous_x, x_values), (previous_y, y_values))) = snapshot
+        .x
+        .appended(appended_count)
+        .zip(snapshot.y.appended(appended_count))
+    else {
         return Ok(None);
-    }
-
-    let split_index = len - appended_count;
-    let previous_point = if split_index > 0 {
-        Some((x_values[split_index - 1], y_values[split_index - 1]))
-    } else {
-        None
     };
-    let mut points = Vec::with_capacity(appended_count);
-    for (&x, &y) in x_values[split_index..len]
+    let previous_point = previous_x.zip(previous_y);
+    let points: Vec<_> = x_values
         .iter()
-        .zip(&y_values[split_index..len])
-    {
-        if x.is_finite() && y.is_finite() {
-            points.push((x, y));
-        }
-    }
-
-    if points.is_empty() {
+        .copied()
+        .zip(y_values.iter().copied())
+        .collect();
+    if points.iter().copied().chain(previous_point).any(|(x, y)| {
+        !plot.layout.x_scale.is_valid_value(x) || !plot.layout.y_scale.is_valid_value(y)
+    }) {
         return Ok(None);
     }
 
-    Ok(Some(StreamingDrawOp {
+    let prepared_plot = plot.prepared_frame_shell_with_style(size_px, scale_factor, &frame.style);
+    let style = frame.style.series.last().ok_or_else(|| {
+        PlottingError::RenderError("resolved series style count mismatch".to_string())
+    })?;
+    let (kind, default_size) = match series.series_type {
+        SeriesType::Line { .. } => (StreamingDrawKind::Line, 8.0),
+        SeriesType::Scatter { .. } => (StreamingDrawKind::Scatter, 10.0),
+        _ => return Ok(None),
+    };
+    let color = style
+        .color
+        .with_alpha((f32::from(style.color.a) / 255.0) * style.alpha);
+    let width = style
+        .line_width
+        .unwrap_or(prepared_plot.display.config.lines.data_width);
+    Ok(Some(vec![StreamingDrawOp {
         kind,
         points,
         previous_point,
         color,
-        line_width_px,
-        line_style,
-        marker_style,
-        marker_size_px,
-        draw_markers: kind == StreamingDrawKind::Scatter
-            || series.props.marker_style.value().is_some(),
-    }))
+        line_width_px: prepared_plot.line_width_px(width),
+        line_style: style.line_style.clone(),
+        marker_style: style.marker_style.unwrap_or(MarkerStyle::Circle),
+        marker_size_px: prepared_plot.line_width_px(style.marker_size.unwrap_or(default_size)),
+        draw_markers: kind == StreamingDrawKind::Scatter || style.marker_style.is_some(),
+    }]))
 }
 
 pub(super) fn apply_streaming_draw_ops(
-    base: &Image,
+    base: &RenderedLayer,
     geometry: &GeometrySnapshot,
     draw_ops: &[StreamingDrawOp],
-) -> Result<Image> {
-    let size =
-        tiny_skia::IntSize::from_wh(base.width, base.height).ok_or(PlottingError::InvalidData {
+) -> Result<Option<RenderedLayer>> {
+    debug_assert_eq!(base.alpha_mode(), super::super::AlphaMode::Premultiplied);
+    let size = tiny_skia::IntSize::from_wh(base.width(), base.height()).ok_or(
+        PlottingError::InvalidData {
             message: "Invalid frame size for incremental streaming render".to_string(),
             position: None,
-        })?;
-    let mut pixmap = tiny_skia::Pixmap::from_vec(base.pixels.clone(), size).ok_or(
+        },
+    )?;
+    let mut pixmap = tiny_skia::Pixmap::from_vec(base.pixels().to_vec(), size).ok_or(
         PlottingError::RenderError("Failed to create incremental streaming pixmap".to_string()),
     )?;
-    let clip_mask = create_geometry_clip_mask(base.width, base.height, geometry.plot_area)?;
+    let clip_mask = create_geometry_clip_mask(base.width(), base.height(), geometry.plot_area)?;
 
     for op in draw_ops {
         let mut mapped_points: Vec<(f32, f32)> = Vec::with_capacity(op.points.len());
@@ -267,11 +200,42 @@ pub(super) fn apply_streaming_draw_ops(
         }
     }
 
-    Ok(Image::from_premultiplied_rgba(
-        base.width,
-        base.height,
+    // A full draw puts the spines and ticks above the series. If the append
+    // altered their band, redraw in that order. Compare only the border so
+    // subpixel appends at the edge that deposited no ink stay incremental.
+    let Some(area) = geometry
+        .plot_area
+        .round_out()
+        .and_then(|rect| rect.intersect(&size.to_int_rect(0, 0)))
+    else {
+        return Ok(None);
+    };
+    let inset = geometry.axis_inset_px.ceil() as i32;
+    let Some(inner) = area.inset(inset, inset) else {
+        return Ok(None);
+    };
+    let stride = base.width() as usize * 4;
+    for y in area.top()..area.bottom() {
+        let changed = |left: i32, right: i32| {
+            let row = y as usize * stride;
+            let bytes = row + left as usize * 4..row + right as usize * 4;
+            base.pixels()[bytes.clone()] != pixmap.data()[bytes]
+        };
+        let touched = if y < inner.top() || y >= inner.bottom() {
+            changed(area.left(), area.right())
+        } else {
+            changed(area.left(), inner.left()) || changed(inner.right(), area.right())
+        };
+        if touched {
+            return Ok(None);
+        }
+    }
+
+    Ok(Some(RenderedLayer::from_premultiplied_pixels(
+        base.width(),
+        base.height(),
         pixmap.take(),
-    ))
+    )))
 }
 
 pub(super) fn draw_incremental_polyline(
@@ -536,17 +500,15 @@ pub(super) fn draw_hit(
     hit: &HitResult,
     color: Color,
     clip: Option<ViewportRect>,
-) {
+) -> Option<tiny_skia::IntRect> {
     match hit {
         HitResult::SeriesPoint {
             screen_position, ..
-        } => {
-            draw_circle_clipped(pixels, size_px, *screen_position, 6.0, color, clip);
-        }
+        } => draw_circle_clipped(pixels, size_px, *screen_position, 6.0, color, clip),
         HitResult::HeatmapCell { screen_rect, .. } => {
             draw_rect_clipped(pixels, size_px, *screen_rect, color, clip)
         }
-        HitResult::None => {}
+        HitResult::None => None,
     }
 }
 
@@ -567,7 +529,7 @@ fn draw_circle_clipped(
     radius: f64,
     color: Color,
     clip: Option<ViewportRect>,
-) {
+) -> Option<tiny_skia::IntRect> {
     let width = size_px.0 as i32;
     let height = size_px.1 as i32;
     let radius_sq = (radius * radius) as i32;
@@ -596,6 +558,13 @@ fn draw_circle_clipped(
             blend_pixel_over(&mut pixels[index..index + 4], color);
         }
     }
+    let radius = radius as i32;
+    tiny_skia::IntRect::from_ltrb(
+        (cx - radius).max(0),
+        (cy - radius).max(0),
+        (cx + radius + 1).min(width),
+        (cy + radius + 1).min(height),
+    )
 }
 
 pub(super) fn draw_rect(pixels: &mut [u8], size_px: (u32, u32), rect: ViewportRect, color: Color) {
@@ -608,7 +577,7 @@ fn draw_rect_clipped(
     rect: ViewportRect,
     color: Color,
     clip: Option<ViewportRect>,
-) {
+) -> Option<tiny_skia::IntRect> {
     let width = size_px.0 as i32;
     let height = size_px.1 as i32;
     let x1 = rect.min.x.round() as i32;
@@ -621,12 +590,19 @@ fn draw_rect_clipped(
     let clip_x2 = clip.map_or(width, |clip| clip.max.x.floor() as i32 + 1);
     let clip_y2 = clip.map_or(height, |clip| clip.max.y.floor() as i32 + 1);
 
-    for y in y1.max(0).max(clip_y1)..y2.min(height).min(clip_y2) {
-        for x in x1.max(0).max(clip_x1)..x2.min(width).min(clip_x2) {
+    let bounds = tiny_skia::IntRect::from_ltrb(
+        x1.max(0).max(clip_x1),
+        y1.max(0).max(clip_y1),
+        x2.min(width).min(clip_x2),
+        y2.min(height).min(clip_y2),
+    )?;
+    for y in bounds.top()..bounds.bottom() {
+        for x in bounds.left()..bounds.right() {
             let index = ((y * width + x) * 4) as usize;
             blend_pixel_over(&mut pixels[index..index + 4], color);
         }
     }
+    Some(bounds)
 }
 
 pub(super) fn draw_rect_outline(
@@ -667,12 +643,27 @@ pub(super) fn draw_brush_rect(
     rect: ViewportRect,
     fill_color: Color,
     outline_color: Color,
-) {
+) -> Option<tiny_skia::IntRect> {
     draw_rect(pixels, size_px, rect, fill_color);
     draw_rect_outline(pixels, size_px, rect, outline_color, 2);
+    // The outline includes its rightmost column and bottom row.
+    tiny_skia::IntRect::from_ltrb(
+        (rect.min.x.round() as i32).max(0),
+        (rect.min.y.round() as i32).max(0),
+        (rect.max.x.round() as i32)
+            .saturating_add(1)
+            .min(size_px.0 as i32),
+        (rect.max.y.round() as i32)
+            .saturating_add(1)
+            .min(size_px.1 as i32),
+    )
 }
 
-pub(super) fn draw_tooltip_overlay(pixels: &mut [u8], size_px: (u32, u32), tooltip: &TooltipState) {
+pub(super) fn draw_tooltip_overlay(
+    pixels: &mut [u8],
+    size_px: (u32, u32),
+    tooltip: &TooltipState,
+) -> Option<tiny_skia::IntRect> {
     const TOOLTIP_FONT_SIZE: f32 = 13.0;
     const TOOLTIP_PADDING_X: f64 = 8.0;
     const TOOLTIP_PADDING_Y: f64 = 6.0;
@@ -731,8 +722,10 @@ pub(super) fn draw_tooltip_overlay(pixels: &mut [u8], size_px: (u32, u32), toolt
     let Some(size) = tiny_skia::IntSize::from_wh((sub_x2 - sub_x) as u32, (sub_y2 - sub_y) as u32)
     else {
         log::debug!("Skipping tooltip text render because the tooltip area is empty");
-        return;
+        return None;
     };
+    let bounds =
+        tiny_skia::IntRect::from_xywh(sub_x as i32, sub_y as i32, size.width(), size.height());
 
     let frame_row_bytes = size_px.0 as usize * 4;
     let sub_row_bytes = size.width() as usize * 4;
@@ -749,7 +742,7 @@ pub(super) fn draw_tooltip_overlay(pixels: &mut [u8], size_px: (u32, u32), toolt
     );
     let Some(mut pixmap) = tiny_skia::Pixmap::from_vec(premultiplied, size) else {
         log::debug!("Skipping tooltip text render because tooltip pixmap creation failed");
-        return;
+        return bounds;
     };
 
     if let Err(err) = text_renderer.render_text(
@@ -761,7 +754,7 @@ pub(super) fn draw_tooltip_overlay(pixels: &mut [u8], size_px: (u32, u32), toolt
         Color::from_rgba(24, 24, 24, 255),
     ) {
         log::debug!("Skipping tooltip text render after text rasterization failed: {err}");
-        return;
+        return bounds;
     }
 
     let rendered = pixmap.take_demultiplied();
@@ -771,6 +764,7 @@ pub(super) fn draw_tooltip_overlay(pixels: &mut [u8], size_px: (u32, u32), toolt
         pixels[destination..destination + sub_row_bytes]
             .copy_from_slice(&rendered[source..source + sub_row_bytes]);
     }
+    bounds
 }
 
 /// Format one data coordinate for the tooltip: three decimals in the range

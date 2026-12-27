@@ -2216,35 +2216,70 @@ impl StreamingXY {
         }
     }
 
-    /// Capture aligned owned values and the exact rendering watermark state.
-    pub fn snapshot(&self) -> StreamingXYSnapshot {
+    fn with_reconciled_points<R>(
+        &self,
+        read: impl FnOnce(&VecDeque<(f64, f64)>, &StreamingXYProgress) -> R,
+    ) -> R {
         let _pair_gate = self.mutation_gate.lock().expect("Mutation gate poisoned");
         let mut paired_data = self.paired_data.lock().expect("Paired data lock poisoned");
         let mut progress = self.progress.lock().expect("StreamingXY progress poisoned");
         self.reconcile_legacy_lanes(&mut paired_data, &mut progress);
+        read(&paired_data, &progress)
+    }
 
-        let mut x = Vec::with_capacity(paired_data.len());
-        let mut y = Vec::with_capacity(paired_data.len());
-        for &(x_value, y_value) in paired_data.iter() {
-            x.push(x_value);
-            y.push(y_value);
-        }
-        let render_state = Self::render_state_locked(&progress, x.len(), self.x.capacity());
-        let visible_appended = usize::try_from(Self::pending_sample_count_locked(&progress))
-            .unwrap_or(usize::MAX)
-            .min(x.len());
-        let appended_start = x.len().saturating_sub(visible_appended);
-        StreamingXYSnapshot {
-            x,
-            y,
-            sequence: progress.sequence,
-            rendered_through: progress.rendered_through,
-            render_state,
-            appended_start,
-            total_written: progress.total_written,
-            last_clear_sequence: progress.last_clear_sequence,
-            capacity: self.x.capacity(),
-        }
+    /// Capture only the suffix missing from this particular displayed frame.
+    /// A global acknowledgement may belong to a different session.
+    pub(crate) fn snapshot_append_since(
+        &self,
+        sequence: u64,
+    ) -> Option<(Vec<f64>, Vec<f64>, StreamingXYRenderWatermark)> {
+        self.with_reconciled_points(|points, progress| {
+            let watermark = StreamingXYRenderWatermark {
+                sequence: progress.sequence,
+                total_written: progress.total_written,
+                last_clear_sequence: progress.last_clear_sequence,
+                visible_after: points.len(),
+                capacity: self.x.capacity(),
+            };
+            let StreamingRenderState::AppendOnly { visible_appended } =
+                watermark.render_state_since(sequence)
+            else {
+                return None;
+            };
+            let (x, y) = points
+                .range(points.len() - visible_appended..)
+                .copied()
+                .unzip();
+            Some((x, y, watermark))
+        })
+    }
+
+    /// Capture aligned owned values and the exact rendering watermark state.
+    pub fn snapshot(&self) -> StreamingXYSnapshot {
+        self.with_reconciled_points(|paired_data, progress| {
+            let mut x = Vec::with_capacity(paired_data.len());
+            let mut y = Vec::with_capacity(paired_data.len());
+            for &(x_value, y_value) in paired_data {
+                x.push(x_value);
+                y.push(y_value);
+            }
+            let render_state = Self::render_state_locked(progress, x.len(), self.x.capacity());
+            let visible_appended = usize::try_from(Self::pending_sample_count_locked(progress))
+                .unwrap_or(usize::MAX)
+                .min(x.len());
+            let appended_start = x.len().saturating_sub(visible_appended);
+            StreamingXYSnapshot {
+                x,
+                y,
+                sequence: progress.sequence,
+                rendered_through: progress.rendered_through,
+                render_state,
+                appended_start,
+                total_written: progress.total_written,
+                last_clear_sequence: progress.last_clear_sequence,
+                capacity: self.x.capacity(),
+            }
+        })
     }
 
     fn reconcile_legacy_lanes(

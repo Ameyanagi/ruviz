@@ -451,7 +451,7 @@ impl PlotRender for RadarPlotData {
         renderer: &mut SkiaRenderer,
         area: &PlotArea,
         theme: &Theme,
-        color: Color,
+        _color: Color,
     ) -> Result<()> {
         if self.series.is_empty() {
             return Ok(());
