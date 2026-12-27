@@ -1260,7 +1260,6 @@ jobs:
 
   wasm-web:
     name: WASM + Web
-    # Playwright 1.58 cannot install browsers on the ubuntu-26.04 image.
     runs-on: ubuntu-24.04
     needs: [fmt]
     steps:
