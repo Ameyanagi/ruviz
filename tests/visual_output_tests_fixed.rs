@@ -390,6 +390,13 @@ fn test_typst_raster_is_stable_for_identical_inputs()
         "typst raster scale test",
     )?;
 
+    // The layout uses one pixel per point, including on a cache hit.
+    for raster in [&scale_1, &scale_3] {
+        assert_eq!(raster.pixmap.width(), raster.width.round() as u32);
+        assert_eq!(raster.pixmap.height(), raster.height.round() as u32);
+    }
+    assert_eq!(scale_1.pixmap.data(), scale_3.pixmap.data());
+
     assert!(
         (scale_1.width - scale_3.width).abs() <= 0.5,
         "logical widths should remain stable with native raster behavior: s1={} s3={}",

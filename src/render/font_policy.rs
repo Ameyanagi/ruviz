@@ -136,14 +136,8 @@ pub(crate) fn load_embedded_fonts(database: &mut Database) {
     use std::sync::{Arc, OnceLock};
     static SOURCES: OnceLock<Vec<cosmic_text::fontdb::Source>> = OnceLock::new();
     let sources = SOURCES.get_or_init(|| {
-        let mut searcher = typst_kit::fonts::FontSearcher::new();
-        searcher.include_system_fonts(false);
-        searcher
-            .search()
-            .fonts
-            .into_iter()
-            .filter_map(|slot| slot.get())
-            .map(|font| cosmic_text::fontdb::Source::Binary(Arc::new(font.data().clone())))
+        typst_kit::fonts::embedded()
+            .map(|(font, _)| cosmic_text::fontdb::Source::Binary(Arc::new(font.data().clone())))
             .collect()
     });
     for source in sources {

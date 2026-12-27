@@ -29,8 +29,10 @@ All notable changes to this project will be documented in this file.
   a temporary vector for each pixel.
 - Use `try_kde_2d` or `try_compute_kde_2d_plot` to reject unequal input lengths.
   `PooledBuffer::as_mut_ptr` now requires a mutable borrow.
-- Updated Rust, Python and web dependencies, including Slint 1.18, Bun 1.5,
-  Vite 8 and TypeScript 6.
+- Updated Rust, Python and web dependencies, including Typst 0.15, Slint 1.18,
+  Bun 1.5 and Vite 8. TypeDoc uses TypeScript 6.
+- Typst raster labels keep their existing size of one pixel per point. The
+  renderer now shares ruviz’s pixel format and skips a full image copy.
 
 ## [0.16.0] - 2026-12-15
 

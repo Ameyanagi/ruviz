@@ -1085,10 +1085,10 @@ fn typst_native_text_runs_match_the_outlined_typst_layout() {
         let outlined = draw_typst_label(false, kind, text);
         let native = draw_typst_label(true, kind, text);
         let (box_x, box_y) = extract_typst_group_translates(&outlined)[0];
-        let inner = outlined
-            .split("<svg class=\"typst-doc\"")
-            .nth(1)
-            .expect("embedded Typst SVG");
+        let (_, typst_group) = outlined
+            .split_once(r#"data-ruviz-text-engine="typst""#)
+            .expect("outlined Typst group");
+        let (_, inner) = typst_group.split_once("<svg ").expect("embedded Typst SVG");
         let (outlined_w, outlined_h) = (
             parse_svg_attr(inner, "width"),
             parse_svg_attr(inner, "height"),
