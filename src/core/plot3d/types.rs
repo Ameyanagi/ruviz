@@ -1,3 +1,4 @@
+use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat4, Quat, Vec3};
 
 use crate::core::{PlottingError, Result};
@@ -641,7 +642,7 @@ impl Camera3D {
         let eye = target + eye_direction * eye_distance;
         let forward = (target - eye).normalize();
         let up = Quat::from_axis_angle(forward, self.roll_deg.to_radians()) * Vec3::Z;
-        let view = Mat4::look_at_rh(eye, target, up);
+        let view = look_at_mat4(eye, target, up);
         // Both projections are fitted to the same thing — the eight projected
         // corners of the plotting box — so a perspective figure fills its frame
         // as well as an orthographic one instead of being sized for the box's
@@ -650,7 +651,7 @@ impl Camera3D {
             Projection3D::Orthographic if self.stable_scale => {
                 let half_y = scene_radius / viewport_aspect.min(1.0) / self.zoom;
                 let half_x = half_y * viewport_aspect;
-                Mat4::orthographic_rh(
+                directx::orthographic(
                     -half_x,
                     half_x,
                     -half_y,
@@ -661,7 +662,7 @@ impl Camera3D {
             }
             Projection3D::Perspective { vertical_fov_deg } if self.stable_scale => {
                 let fov = 2.0 * ((vertical_fov_deg.to_radians() * 0.5).tan() / self.zoom).atan();
-                Mat4::perspective_rh(
+                directx::perspective(
                     fov,
                     viewport_aspect,
                     (eye_distance - scene_radius * 1.25).max(0.001),
@@ -781,7 +782,7 @@ fn orthographic_fit(view: Mat4, axis_aspect: Vec3, viewport_aspect: f32, zoom: f
         fitted_box_rect(view, axis_aspect, viewport_aspect, zoom, |in_view| {
             (in_view.x, in_view.y)
         });
-    Mat4::orthographic_rh(
+    directx::orthographic(
         center_x - half_width,
         center_x + half_width,
         center_y - half_height,
@@ -823,7 +824,7 @@ fn perspective_fit(
     let far = eye_distance + scene_radius * 1.25;
     // `fitted_box_rect` works in tangents; the frustum wants the rectangle those
     // tangents cut out of the near plane.
-    Mat4::frustum_rh(
+    directx::frustum(
         (center_x - half_width) * near,
         (center_x + half_width) * near,
         (center_y - half_height) * near,

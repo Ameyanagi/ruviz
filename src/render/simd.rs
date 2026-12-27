@@ -163,7 +163,7 @@ impl SIMDTransformer {
 
         for chunk in chunks {
             // Convert f64 to f32 and load into SIMD vector
-            let x_vec = f32x4::new([
+            let x_vec = f32x4::from_array([
                 chunk[0] as f32,
                 chunk[1] as f32,
                 chunk[2] as f32,
@@ -217,7 +217,7 @@ impl SIMDTransformer {
 
         for chunk in chunks {
             // Convert f64 to f32 and load into SIMD vector
-            let y_vec = f32x4::new([
+            let y_vec = f32x4::from_array([
                 chunk[0] as f32,
                 chunk[1] as f32,
                 chunk[2] as f32,
@@ -284,13 +284,13 @@ impl SIMDTransformer {
 
         for (x_chunk, y_chunk) in chunks.iter().zip(y_chunks) {
             // Load coordinates into SIMD vectors
-            let x_vec = f32x4::new([
+            let x_vec = f32x4::from_array([
                 x_chunk[0] as f32,
                 x_chunk[1] as f32,
                 x_chunk[2] as f32,
                 x_chunk[3] as f32,
             ]);
-            let y_vec = f32x4::new([
+            let y_vec = f32x4::from_array([
                 y_chunk[0] as f32,
                 y_chunk[1] as f32,
                 y_chunk[2] as f32,
@@ -311,7 +311,7 @@ impl SIMDTransformer {
         }
 
         // Handle remaining elements
-        for (i, (&x, &y)) in remainder.iter().zip(y_remainder.iter()).enumerate() {
+        for (&x, &y) in remainder.iter().zip(y_remainder.iter()) {
             let px = (x as f32) * x_scale + x_offset;
             let py = (y as f32) * y_scale + y_offset;
             result.push(Point2f::new(px, py));
@@ -337,8 +337,8 @@ impl SIMDTransformer {
 
         for chunk in chunks {
             // Load point coordinates
-            let x_vec = f32x4::new([chunk[0].x, chunk[1].x, chunk[2].x, chunk[3].x]);
-            let y_vec = f32x4::new([chunk[0].y, chunk[1].y, chunk[2].y, chunk[3].y]);
+            let x_vec = f32x4::from_array([chunk[0].x, chunk[1].x, chunk[2].x, chunk[3].x]);
+            let y_vec = f32x4::from_array([chunk[0].y, chunk[1].y, chunk[2].y, chunk[3].y]);
 
             // Vectorized distance calculation: (x-ref_x)² + (y-ref_y)²
             let dx_vec = x_vec - ref_x_vec;
@@ -385,8 +385,8 @@ impl SIMDTransformer {
 
         for chunk in chunks {
             // Load point coordinates
-            let x_vec = f32x4::new([chunk[0].x, chunk[1].x, chunk[2].x, chunk[3].x]);
-            let y_vec = f32x4::new([chunk[0].y, chunk[1].y, chunk[2].y, chunk[3].y]);
+            let x_vec = f32x4::from_array([chunk[0].x, chunk[1].x, chunk[2].x, chunk[3].x]);
+            let y_vec = f32x4::from_array([chunk[0].y, chunk[1].y, chunk[2].y, chunk[3].y]);
 
             // Matrix multiplication: [m11 m12] [x] + [tx]
             //                        [m21 m22] [y]   [ty]

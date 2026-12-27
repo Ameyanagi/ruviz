@@ -174,7 +174,7 @@ impl PooledRenderer {
                         at(i + 3).unwrap_or(0.0) as f32,
                     ];
 
-                    let transformed = f32x4::new(chunk) * scale_vec + offset_vec;
+                    let transformed = f32x4::from_array(chunk) * scale_vec + offset_vec;
                     let output = transformed.to_array();
 
                     result.push(output[0]);

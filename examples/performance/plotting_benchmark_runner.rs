@@ -1116,7 +1116,7 @@ where
             digest.update(value.to_le_bytes());
         }
     }
-    format!("{:x}", digest.finalize())
+    hex::encode(digest.finalize())
 }
 
 fn summarize_iterations(values: &[f64], elements: usize) -> Summary {
