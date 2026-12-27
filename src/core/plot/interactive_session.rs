@@ -551,6 +551,11 @@ impl DirtyDomains {
         self.layout || self.data || self.temporal || self.interaction
     }
 
+    fn allows_stream_append(&self) -> bool {
+        self.data && !self.layout && !self.temporal && !self.interaction
+    }
+
+    #[cfg(test)]
     fn needs_overlay_render(&self) -> bool {
         self.overlay || self.interaction
     }
@@ -675,6 +680,7 @@ pub struct StampedInteractiveLayers {
     pub base: RenderedLayer,
     /// Overlay layer, or `None` when nothing overlay-drawn is active.
     pub overlay: Option<RenderedLayer>,
+    overlay_update: Option<(Weak<Image>, tiny_skia::IntRect)>,
     /// Which layers were re-rendered for this frame.
     pub layer_state: LayerRenderState,
     /// Frame statistics recorded for this frame.
@@ -689,6 +695,23 @@ pub struct StampedInteractiveLayers {
 }
 
 impl StampedInteractiveLayers {
+    /// Previous overlay and the changed rectangle as `[x, y, width, height]`
+    /// in backing pixels. Upload just this region of the new overlay if the
+    /// previous image is still installed (compare with [`Arc::ptr_eq`]).
+    /// When no update is available or a frame was skipped, use the full layer.
+    pub fn overlay_update(&self) -> Option<(Arc<Image>, [usize; 4])> {
+        let (previous, rect) = self.overlay_update.as_ref()?;
+        Some((
+            previous.upgrade()?,
+            [
+                rect.x() as usize,
+                rect.y() as usize,
+                rect.width() as usize,
+                rect.height() as usize,
+            ],
+        ))
+    }
+
     /// Returns the opaque identity of this committed frame.
     pub fn render_stamp(&self) -> InteractiveRenderStamp {
         self.render_stamp
@@ -703,6 +726,7 @@ impl StampedInteractiveLayers {
 struct RenderOutcome {
     base_layer: RenderedLayer,
     overlay: Option<Arc<Image>>,
+    overlay_update: Option<(Weak<Image>, tiny_skia::IntRect)>,
     /// Composed straight-alpha frame; `None` when composition was skipped.
     composed: Option<Arc<Image>>,
     layer_state: LayerRenderState,
@@ -739,6 +763,7 @@ impl RenderOutcome {
         StampedInteractiveLayers {
             base: self.base_layer,
             overlay: self.overlay.map(RenderedLayer::from_straight_image),
+            overlay_update: self.overlay_update,
             layer_state: self.layer_state,
             stats: self.stats,
             base_generation: self.base_generation,
@@ -1030,12 +1055,15 @@ struct InteractiveFrameKey {
 enum DisplayedData {
     Static,
     Shared(Arc<[f64]>),
+    Streaming(Arc<super::types::StreamingLane>),
 }
 
 impl DisplayedData {
     fn capture(source: &PlotData, resolved: &ResolvedData<'_>) -> Self {
         if source.is_static() {
             Self::Static
+        } else if let ResolvedData::Streaming(lane) = resolved {
+            Self::Streaming(Arc::clone(lane))
         } else {
             Self::Shared(
                 resolved
@@ -1049,6 +1077,7 @@ impl DisplayedData {
         match self {
             Self::Static => source.as_static().map(Vec::as_slice),
             Self::Shared(values) => Some(values),
+            Self::Streaming(lane) => Some(lane.values()),
         }
     }
 }
@@ -1380,7 +1409,7 @@ struct InteractiveFrameCache {
 #[derive(Clone, Default)]
 struct StreamingFrameWatermarks {
     generic: Vec<crate::data::StreamingBuffer<f64>>,
-    paired: Vec<PairedStreamingWatermark>,
+    paired: Vec<super::ResolvedStreamingPair>,
 }
 
 impl std::fmt::Debug for StreamingFrameWatermarks {
@@ -1392,24 +1421,11 @@ impl std::fmt::Debug for StreamingFrameWatermarks {
     }
 }
 
-#[derive(Clone, Debug)]
-struct PairedStreamingWatermark {
-    source: crate::data::StreamingXY,
-    sequence: u64,
-}
-
 impl StreamingFrameWatermarks {
     fn capture(frame: &ResolvedFrame<'_>) -> Self {
         Self {
             generic: frame.streaming_acknowledgements.clone(),
-            paired: frame
-                .paired_acknowledgements
-                .iter()
-                .map(|stream| PairedStreamingWatermark {
-                    source: stream.source.clone(),
-                    sequence: stream.watermark.sequence(),
-                })
-                .collect(),
+            paired: frame.paired_acknowledgements.clone(),
         }
     }
 
@@ -1430,23 +1446,46 @@ impl StreamingFrameWatermarks {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct OverlayFrameKey {
+struct AnnotationRasterKey {
     size_px: (u32, u32),
+    scale_bits: u32,
     annotations_revision: u64,
     /// Displayed data bounds as bit patterns so pan/zoom/temporal geometry
     /// changes invalidate annotation pixels rendered under an older transform.
-    view_bounds_bits: Option<[u64; 4]>,
-    plot_area: Option<ViewportRect>,
+    view_bounds_bits: [u64; 4],
+    plot_area: ViewportRect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct OverlayFrameKey {
+    annotations: AnnotationRasterKey,
     hovered: Option<HitResult>,
     selected: Vec<HitResult>,
     brushed_region: Option<ViewportRect>,
-    tooltip: Option<(String, ViewportPoint)>,
+    tooltip: Option<TooltipState>,
 }
 
 #[derive(Clone, Debug)]
 struct OverlayFrameCache {
     key: OverlayFrameKey,
+    annotation_image: Option<Arc<Image>>,
     image: Option<Arc<Image>>,
+    transient_bounds: Option<tiny_skia::IntRect>,
+}
+
+fn overlay_union(
+    first: Option<tiny_skia::IntRect>,
+    second: Option<tiny_skia::IntRect>,
+) -> Option<tiny_skia::IntRect> {
+    match (first, second) {
+        (Some(a), Some(b)) => tiny_skia::IntRect::from_ltrb(
+            a.left().min(b.left()),
+            a.top().min(b.top()),
+            a.right().max(b.right()),
+            a.bottom().max(b.bottom()),
+        ),
+        _ => first.or(second),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1623,6 +1662,9 @@ struct BaseLayerResult {
 #[derive(Clone, Debug)]
 struct OverlayLayerResult {
     image: Option<Arc<Image>>,
+    /// Current coverage for CPU composition, independent of the previous frame.
+    composition_bounds: Option<tiny_skia::IntRect>,
+    update: Option<(Weak<Image>, tiny_skia::IntRect)>,
     updated: bool,
 }
 
@@ -2637,7 +2679,8 @@ impl InteractivePlotSession {
     /// CPU composite of overlay over base is skipped. Use it from presentation
     /// adapters that can stack the two layers themselves (e.g. as two GPU
     /// textures); an overlay-only redraw then reuses the base layer's buffer,
-    /// so only the small overlay needs re-uploading. Test that reuse with
+    /// so the overlay can be updated independently. See
+    /// [`StampedInteractiveLayers::overlay_update`]. Test base reuse with
     /// [`RenderedLayer::same_buffer_as`], which compares the retained
     /// allocations without touching pixels.
     ///
@@ -2980,9 +3023,27 @@ impl InteractivePlotSession {
             state_before_render = Some(state_snapshot);
             render_epoch = Some(epoch_before_render);
             let source_plot = self.inner.prepared.plot();
+            // Fixed linear limits never depend on the retained samples. Keep
+            // the displayed blocks intact until a full render or hit query.
+            let fixed_limits = source_plot.layout.x_limits.is_some()
+                && source_plot.layout.y_limits.is_some()
+                && matches!(source_plot.layout.x_scale, AxisScale::Linear)
+                && matches!(source_plot.layout.y_scale, AxisScale::Linear);
             let resolved_frame = dirty_before_render
                 .needs_base_render()
-                .then(|| source_plot.resolve_frame(time_seconds))
+                .then(|| {
+                    if fixed_limits
+                        && dirty_before_render.allows_stream_append()
+                        && let Some(cached) = state_before_render
+                            .as_ref()
+                            .and_then(|state| state.base_cache.as_ref())
+                    {
+                        source_plot
+                            .resolve_frame_after(time_seconds, &cached.streaming_watermarks.paired)
+                    } else {
+                        source_plot.resolve_frame(time_seconds)
+                    }
+                })
                 .transpose()?;
 
             if dirty_before_render.layout
@@ -2994,6 +3055,7 @@ impl InteractivePlotSession {
                 // viewport before consuming any pending bounds restoration.
                 let resolved_bounds = resolved_frame
                     .as_ref()
+                    .filter(|_| !fixed_limits)
                     .and_then(|frame| compute_data_bounds_from_frame(source_plot, frame).ok());
                 self.run_render_test_hook(RenderTestPoint::BeforeBoundsUpdate);
                 let mut state = self
@@ -3079,13 +3141,19 @@ impl InteractivePlotSession {
             // size rather than the requested `state.size_px`. The two agree
             // whenever the base render honours its frame size, and when they
             // do not, sizing the overlay from the request would hand
-            // `compose_images` (and every straight-alpha compositor
+            // `compose_overlay_region` (and every straight-alpha compositor
             // downstream) two buffers with different row strides, which
             // shears the whole overlay diagonally.
             let frame_size_px = (base_result.layer.width(), base_result.layer.height());
             self.run_render_test_hook(RenderTestPoint::AfterBasePublication);
             self.refresh_overlay_state(dirty_before_render, epoch_before_render)?;
-            let overlay_result = self.ensure_overlay_image(frame_size_px, dirty_before_render)?;
+            // The rollback snapshot needs the interaction state, but its
+            // derived overlay can be rebuilt. Release the snapshot's reference
+            // so an unshared overlay can reuse its pixel allocation.
+            if let Some(previous) = &mut state_before_render {
+                previous.overlay_cache = None;
+            }
+            let overlay_result = self.ensure_overlay_image(frame_size_px)?;
             // Only the composed and Surface paths need straight alpha, and
             // `RenderedLayer::image` materializes it lazily. Leaving it alone
             // here is what keeps `render_layers_stamped` free of the full-frame
@@ -3094,9 +3162,10 @@ impl InteractivePlotSession {
                 if target == RenderTargetKind::Image
                     && let Some(overlay_image) = overlay_result.image.as_ref()
                 {
-                    Some(Arc::new(compose_images(
+                    Some(Arc::new(compose_overlay_region(
                         base_result.layer.image(),
                         overlay_image,
+                        overlay_result.composition_bounds,
                     )))
                 } else {
                     Some(Arc::clone(base_result.layer.image()))
@@ -3133,6 +3202,7 @@ impl InteractivePlotSession {
             Ok(RenderOutcome {
                 base_layer: base_result.layer,
                 overlay: overlay_result.image,
+                overlay_update: overlay_result.update,
                 composed,
                 layer_state: LayerRenderState {
                     base_dirty: base_result.updated,
@@ -3229,10 +3299,7 @@ impl InteractivePlotSession {
             }
         }
 
-        if dirty_before_render.data
-            && !dirty_before_render.layout
-            && !dirty_before_render.temporal
-            && !dirty_before_render.interaction
+        if dirty_before_render.allows_stream_append()
             && let Some(incremental) = self.try_incremental_stream_render(
                 key,
                 geometry,
@@ -3296,11 +3363,7 @@ impl InteractivePlotSession {
         })
     }
 
-    fn ensure_overlay_image(
-        &self,
-        size_px: (u32, u32),
-        dirty_before_render: DirtyDomains,
-    ) -> Result<OverlayLayerResult> {
+    fn ensure_overlay_image(&self, size_px: (u32, u32)) -> Result<OverlayLayerResult> {
         let (annotations_revision, annotations_empty) = {
             let annotations = self
                 .inner
@@ -3309,96 +3372,65 @@ impl InteractivePlotSession {
                 .expect("InteractivePlotSession annotations lock poisoned");
             (annotations.revision, annotations.entries.is_empty())
         };
-        let state = self
-            .inner
-            .state
-            .lock()
-            .expect("InteractivePlotSession state lock poisoned")
-            .clone();
-        let overlay_key = OverlayFrameKey {
-            size_px,
-            annotations_revision,
-            view_bounds_bits: state.base_cache.as_ref().map(|cache| {
-                [
-                    cache.geometry.x_bounds.0.to_bits(),
-                    cache.geometry.x_bounds.1.to_bits(),
-                    cache.geometry.y_bounds.0.to_bits(),
-                    cache.geometry.y_bounds.1.to_bits(),
-                ]
-            }),
-            plot_area: state
-                .base_cache
-                .as_ref()
-                .map(|cache| plot_area_to_viewport_rect(cache.geometry.plot_area)),
+        let mut state = lock_recover(&self.inner.state);
+        let geometry = &state
+            .base_cache
+            .as_ref()
+            .ok_or_else(displayed_geometry_unavailable)?
+            .geometry;
+        let key = OverlayFrameKey {
+            annotations: AnnotationRasterKey {
+                size_px,
+                scale_bits: geometry.key.scale_bits,
+                annotations_revision,
+                view_bounds_bits: [
+                    geometry.x_bounds.0.to_bits(),
+                    geometry.x_bounds.1.to_bits(),
+                    geometry.y_bounds.0.to_bits(),
+                    geometry.y_bounds.1.to_bits(),
+                ],
+                plot_area: plot_area_to_viewport_rect(geometry.plot_area),
+            },
             hovered: state.hovered.clone(),
             selected: state.selected.clone(),
             brushed_region: state.brushed_region,
-            tooltip: state
-                .tooltip
-                .as_ref()
-                .map(|tooltip| (tooltip.content.clone(), tooltip.position_px)),
+            tooltip: state.tooltip.clone(),
         };
-        let overlay_is_empty = state.hovered.is_none()
-            && state.selected.is_empty()
-            && state.brushed_region.is_none()
-            && state.tooltip.is_none()
-            && annotations_empty;
-
-        // Data notifications invalidate hit positions, but refresh_overlay_state
-        // has already recomputed them. Fixed bounds and unchanged overlay
-        // content can keep the same raster across many live updates.
-        let data_refresh = dirty_before_render.data
-            && !dirty_before_render.layout
-            && !dirty_before_render.temporal
-            && !dirty_before_render.interaction;
-        if (!dirty_before_render.needs_overlay_render() || data_refresh)
-            && let Some(cached) = &state.overlay_cache
-            && cached.key == overlay_key
+        // refresh_overlay_state already recomputed hit positions. An unchanged
+        // key can keep the same pixels even across live data notifications.
+        if let Some(cache) = &state.overlay_cache
+            && cache.key == key
         {
             return Ok(OverlayLayerResult {
-                image: cached.image.clone(),
+                image: cache.image.clone(),
+                composition_bounds: cache.transient_bounds.filter(|_| annotations_empty),
+                update: None,
                 updated: false,
             });
         }
 
-        if overlay_is_empty {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .expect("InteractivePlotSession state lock poisoned");
-            let updated = state
-                .overlay_cache
-                .as_ref()
-                .is_none_or(|cache| cache.image.is_some());
-            state.overlay_cache = Some(OverlayFrameCache {
-                key: overlay_key,
-                image: None,
-            });
-            return Ok(OverlayLayerResult {
-                image: None,
-                updated,
-            });
-        }
-
-        // Clone annotation values only when a fresh raster is actually needed;
-        // FillBetween can own large vectors and cache hits above must stay cheap.
-        let annotations = {
+        let reuse = state
+            .overlay_cache
+            .as_ref()
+            .is_some_and(|cache| cache.key.annotations == key.annotations);
+        let geometry = (!reuse && !annotations_empty).then(|| geometry.clone());
+        let cached = state.overlay_cache.take();
+        drop(state);
+        let had_overlay = cached.as_ref().is_none_or(|cache| cache.image.is_some());
+        let cached = cached.filter(|_| reuse);
+        let annotation_image = if let Some(geometry) = geometry {
+            // FillBetween can own large vectors. Snapshot those only when
+            // the annotations or their projection actually changed.
             let annotations = self
                 .inner
                 .annotations
                 .lock()
                 .expect("InteractivePlotSession annotations lock poisoned");
-            annotations.entries.values().cloned().collect::<Vec<_>>()
-        };
-        let mut pixels = if annotations.is_empty() {
-            vec![0u8; (size_px.0 * size_px.1 * 4) as usize]
-        } else {
-            let geometry = state
-                .base_cache
-                .as_ref()
-                .map(|cache| &cache.geometry)
-                .ok_or_else(displayed_geometry_unavailable)?;
+            if annotations.revision != annotations_revision {
+                return Err(render_superseded_error());
+            }
+            let values = annotations.entries.values().cloned().collect::<Vec<_>>();
+            drop(annotations);
             let mut theme = geometry.annotation_theme.clone();
             theme.background = Color::TRANSPARENT;
             let mut renderer = SkiaRenderer::with_font_family(
@@ -3412,7 +3444,7 @@ impl InteractivePlotSession {
             let render_scale = geometry.annotation_render_scale;
             renderer.set_render_scale(render_scale);
             renderer.draw_annotations_where_scaled(
-                &annotations,
+                &values,
                 geometry.plot_area,
                 geometry.x_bounds.0,
                 geometry.x_bounds.1,
@@ -3425,56 +3457,101 @@ impl InteractivePlotSession {
             )?;
             let mut image = renderer.into_image_demultiplied();
             clip_overlay_to_plot_area(&mut image.pixels, size_px, geometry.plot_area);
-            image.pixels
+            Some(Arc::new(image))
+        } else {
+            cached
+                .as_ref()
+                .and_then(|cache| cache.annotation_image.clone())
         };
-        let hit_clip = state
-            .base_cache
-            .as_ref()
-            .map(|cache| plot_area_to_viewport_rect(cache.geometry.plot_area));
-        if let Some(hit) = state.hovered.as_ref() {
-            draw_hit(
-                &mut pixels,
-                size_px,
-                hit,
-                Color::from_rgba(255, 165, 0, 180),
-                hit_clip,
-            );
-        }
-        for hit in &state.selected {
-            draw_hit(
-                &mut pixels,
-                size_px,
-                hit,
-                Color::from_rgba(255, 0, 0, 180),
-                hit_clip,
-            );
-        }
-        if let Some(region) = state.brushed_region {
-            draw_brush_rect(
-                &mut pixels,
-                size_px,
-                region,
-                Color::from_rgba(0, 100, 255, 72),
-                Color::from_rgba(96, 208, 255, 220),
-            );
-        }
-        if let Some(tooltip) = &state.tooltip {
-            draw_tooltip_overlay(&mut pixels, size_px, tooltip);
-        }
 
-        let image = Arc::new(Image::new(size_px.0, size_px.1, pixels));
+        let old_bounds = cached.as_ref().and_then(|cache| cache.transient_bounds);
+        let previous = cached.and_then(|cache| cache.image);
+        let previous_image = previous.as_ref().map(Arc::downgrade);
+        let mut bounds = None;
+        let image = if key.hovered.is_none()
+            && key.selected.is_empty()
+            && key.brushed_region.is_none()
+            && key.tooltip.is_none()
+        {
+            annotation_image.clone()
+        } else {
+            // Never alter a caller's retained frame. For an unshared buffer,
+            // restore just the old transient region before drawing the new one.
+            let mut pixels = if let Some(mut image) =
+                previous.and_then(|image| Arc::try_unwrap(image).ok())
+            {
+                if let Some(rect) = old_bounds {
+                    for y in rect.top()..rect.bottom() {
+                        let start = (y as usize * size_px.0 as usize + rect.left() as usize) * 4;
+                        let row = start..start + rect.width() as usize * 4;
+                        if let Some(annotations) = &annotation_image {
+                            image.pixels[row.clone()].copy_from_slice(&annotations.pixels[row]);
+                        } else {
+                            image.pixels[row].fill(0);
+                        }
+                    }
+                }
+                image.pixels
+            } else if let Some(annotations) = &annotation_image {
+                annotations.pixels.clone()
+            } else {
+                vec![0; size_px.0 as usize * size_px.1 as usize * 4]
+            };
+            let clip = Some(key.annotations.plot_area);
+            if let Some(hit) = &key.hovered {
+                bounds = draw_hit(
+                    &mut pixels,
+                    size_px,
+                    hit,
+                    Color::from_rgba(255, 165, 0, 180),
+                    clip,
+                );
+            }
+            for hit in &key.selected {
+                let rect = draw_hit(
+                    &mut pixels,
+                    size_px,
+                    hit,
+                    Color::from_rgba(255, 0, 0, 180),
+                    clip,
+                );
+                bounds = overlay_union(bounds, rect);
+            }
+            if let Some(region) = key.brushed_region {
+                let rect = draw_brush_rect(
+                    &mut pixels,
+                    size_px,
+                    region,
+                    Color::from_rgba(0, 100, 255, 72),
+                    Color::from_rgba(96, 208, 255, 220),
+                );
+                bounds = overlay_union(bounds, rect);
+            }
+            if let Some(tooltip) = &key.tooltip {
+                bounds = overlay_union(bounds, draw_tooltip_overlay(&mut pixels, size_px, tooltip));
+            }
+            Some(Arc::new(Image::new(size_px.0, size_px.1, pixels)))
+        };
+
+        let update = previous_image
+            .zip(overlay_union(old_bounds, bounds))
+            .filter(|_| image.is_some());
         let mut state = self
             .inner
             .state
             .lock()
             .expect("InteractivePlotSession state lock poisoned");
         state.overlay_cache = Some(OverlayFrameCache {
-            key: overlay_key,
-            image: Some(Arc::clone(&image)),
+            key,
+            annotation_image,
+            image: image.clone(),
+            transient_bounds: bounds,
         });
         Ok(OverlayLayerResult {
-            image: Some(image),
-            updated: true,
+            updated: had_overlay || image.is_some(),
+            composition_bounds: bounds.filter(|_| annotations_empty),
+            image,
+            update,
         })
     }
 
@@ -3846,13 +3923,7 @@ impl InteractivePlotSession {
             return Ok(None);
         }
 
-        // The incremental path draws on top of the previous straight-alpha
-        // frame, so this branch legitimately produces a straight layer.
-        let layer = RenderedLayer::from_straight_image(Arc::new(apply_streaming_draw_ops(
-            cached.layer.image().as_ref(),
-            geometry,
-            &draw_ops,
-        )?));
+        let layer = apply_streaming_draw_ops(&cached.layer, geometry, &draw_ops)?;
         let displayed_data = DisplayedFrameData::capture(source_plot, frame);
         let point_hit_index = Arc::new(OnceLock::new());
         let streaming_watermarks = StreamingFrameWatermarks::capture(frame);
@@ -4972,6 +5043,8 @@ fn compute_plot_layout_from_frame(
 }
 
 mod helpers;
+#[cfg(test)]
+mod overlay_tests;
 #[cfg(test)]
 mod tests;
 use self::helpers::*;

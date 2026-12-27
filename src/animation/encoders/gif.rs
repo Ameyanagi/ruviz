@@ -36,6 +36,9 @@ pub struct GifEncoder {
     height: u16,
     quality: Quality,
     frame_delay: u16,
+    fps: Option<f64>,
+    frame_index: u64,
+    rgba_buf: Vec<u8>,
     initialized: bool,
     path: std::path::PathBuf,
 }
@@ -53,59 +56,67 @@ impl GifEncoder {
             width: 0,
             height: 0,
             quality,
-            frame_delay: 3, // ~33ms default (30 FPS)
+            frame_delay: 3, // 30 ms fallback; see set_framerate for accurate timing
+            fps: None,
+            frame_index: 0,
+            rgba_buf: Vec::new(),
             initialized: false,
             path: path.as_ref().to_path_buf(),
         })
     }
 
-    /// Set the frame delay in centiseconds (1/100th of a second)
+    /// Set a uniform frame delay in centiseconds (1/100th of a second).
     ///
-    /// For 30 FPS, use delay of 3 (33ms).
-    /// For 60 FPS, use delay of 2 (17ms, rounded up).
+    /// This sets a fixed delay for every frame. For more accurate timing
+    /// at non-round frame rates (e.g. 30 fps), prefer [`Encoder::set_framerate`]
+    /// which uses cumulative rounding to minimize drift.
     pub fn with_frame_delay(mut self, delay_cs: u16) -> Self {
+        self.fps = None;
         self.frame_delay = delay_cs;
         self
     }
 
-    /// Set frame delay from framerate
+    /// Set frame delay from framerate.
+    ///
+    /// Also enables cumulative rounding so that non-round rates like 30 fps
+    /// produce accurate total duration instead of accumulating drift from
+    /// uniform rounding.
     pub fn with_framerate(mut self, fps: f64) -> Result<Self> {
-        if !fps.is_finite() || fps <= 0.0 {
-            return Err(PlottingError::InvalidInput(
-                "GIF framerate must be finite and greater than zero".into(),
-            ));
-        }
-        // Convert FPS to centiseconds delay
-        // 30 FPS = 33.3ms = 3.33 centiseconds ≈ 3
-        self.frame_delay = ((100.0 / fps).round() as u16).max(1);
+        self.set_framerate(fps)?;
         Ok(self)
     }
 
-    /// Quantize RGB data to indexed color
-    fn quantize_frame(&self, rgb_data: &[u8]) -> (Vec<u8>, Vec<u8>) {
-        // Convert RGB to RGBA for color_quant (expects RGBA format)
-        let rgba_data: Vec<u8> = rgb_data
-            .chunks(3)
-            .flat_map(|rgb| vec![rgb[0], rgb[1], rgb[2], 255])
-            .collect();
+    /// Quantize RGB data to indexed color.
+    ///
+    /// Reuses `self.rgba_buf` across frames to avoid per-frame allocation
+    /// of the RGBA conversion buffer. Palette and index arrays use fixed-size
+    /// arrays in iterators instead of per-element `Vec`s.
+    fn quantize_frame(&mut self, rgb_data: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        // Reuse RGBA buffer across frames
+        self.rgba_buf.clear();
+        for rgb in rgb_data.as_chunks::<3>().0 {
+            self.rgba_buf.extend_from_slice(rgb);
+            self.rgba_buf.push(255);
+        }
 
-        // Use color_quant for palette generation
-        let nq = color_quant::NeuQuant::new(self.quality.to_gif_speed(), 256, &rgba_data);
+        let nq = color_quant::NeuQuant::new(self.quality.to_gif_speed(), 256, &self.rgba_buf);
 
-        // Build palette (256 * 3 bytes) from RGBA color map
+        // Build palette (256 * 3 bytes) using fixed arrays instead of per-entry Vec
         let palette: Vec<u8> = (0..256)
             .flat_map(|i| {
                 if let Some(color) = nq.lookup(i) {
-                    vec![color[0], color[1], color[2]]
+                    [color[0], color[1], color[2]]
                 } else {
-                    vec![0, 0, 0] // Fallback for unused palette entries
+                    [0, 0, 0]
                 }
             })
             .collect();
 
-        // Map pixels to palette indices (using RGBA pixels)
-        let indices: Vec<u8> = rgba_data
-            .chunks(4)
+        let indices: Vec<u8> = self
+            .rgba_buf
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| nq.index_of(pixel) as u8)
             .collect();
 
@@ -186,20 +197,30 @@ impl Encoder for GifEncoder {
             )));
         }
 
-        // Quantize to indexed color
+        // Compute per-frame delay via cumulative rounding when fps is known,
+        // falling back to the uniform frame_delay otherwise.
+        let delay = if let Some(fps) = self.fps {
+            // GIF stores only the delay as u16. Narrowing the boundaries
+            // themselves would saturate after 655.35 seconds of playback.
+            let prev_cs = (self.frame_index as f64 * 100.0 / fps).round();
+            let next_cs = ((self.frame_index + 1) as f64 * 100.0 / fps).round();
+            ((next_cs - prev_cs) as u16).max(1)
+        } else {
+            self.frame_delay
+        };
+        self.frame_index += 1;
+
         let (palette, indices) = self.quantize_frame(rgb_data);
 
-        // Create frame with struct initialization
         let frame = Frame {
             width: self.width,
             height: self.height,
-            delay: self.frame_delay,
+            delay,
             palette: Some(palette),
             buffer: std::borrow::Cow::Owned(indices),
             ..Frame::default()
         };
 
-        // Write frame
         self.encoder
             .as_mut()
             .unwrap()
@@ -210,8 +231,18 @@ impl Encoder for GifEncoder {
     }
 
     fn finalize(self: Box<Self>) -> Result<()> {
-        // Encoder is finalized when dropped
         drop(self.encoder);
+        Ok(())
+    }
+
+    fn set_framerate(&mut self, fps: f64) -> Result<()> {
+        if !fps.is_finite() || fps <= 0.0 {
+            return Err(PlottingError::InvalidInput(
+                "GIF framerate must be finite and greater than zero".into(),
+            ));
+        }
+        self.fps = Some(fps);
+        self.frame_delay = ((100.0 / fps).round() as u16).max(1);
         Ok(())
     }
 
@@ -354,5 +385,134 @@ mod tests {
         let rgb_data = vec![0u8; 50 * 50 * 3];
         let result = encoder.encode_frame(&rgb_data, 0);
         assert!(result.is_err());
+    }
+
+    // ========== GIF timing verification tests ==========
+
+    fn decode_gif_delays(path: &std::path::Path) -> Vec<u16> {
+        let file = std::fs::File::open(path).unwrap();
+        let mut decoder = gif::DecodeOptions::new();
+        decoder.set_color_output(gif::ColorOutput::RGBA);
+        let mut reader = decoder.read_info(file).unwrap();
+        let mut delays = Vec::new();
+        while let Some(frame) = reader.read_next_frame().unwrap() {
+            delays.push(frame.delay);
+        }
+        delays
+    }
+
+    #[test]
+    fn gif_frame_delays_follow_rate_even_after_eleven_minutes() {
+        let dir = tempdir().unwrap();
+        for (fps, delay) in [(10, 10), (25, 4), (50, 2)] {
+            let path = dir.path().join(format!("{fps}fps.gif"));
+            let mut encoder = GifEncoder::new(&path, Quality::Low)
+                .unwrap()
+                .with_framerate(fps as f64)
+                .unwrap();
+            encoder.init(2, 2).unwrap();
+            encoder.frame_index = fps * 660;
+            for _ in 0..3 {
+                encoder.encode_frame(&[128; 12], 0).unwrap();
+            }
+            Box::new(encoder).finalize().unwrap();
+            assert_eq!(decode_gif_delays(&path), [delay; 3]);
+        }
+    }
+
+    #[test]
+    fn gif_30fps_uses_cumulative_rounding_for_correct_total_duration() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("30fps.gif");
+
+        let mut encoder = GifEncoder::new(&path, Quality::Low).unwrap();
+        encoder.set_framerate(30.0).unwrap();
+        encoder.init(2, 2).unwrap();
+
+        let rgb = [128u8; 2 * 2 * 3];
+        for _ in 0..6 {
+            encoder.encode_frame(&rgb, 0).unwrap();
+        }
+        Box::new(encoder).finalize().unwrap();
+
+        let delays = decode_gif_delays(&path);
+        assert_eq!(delays.len(), 6);
+        // Cumulative boundaries: 0, 3, 7, 10, 13, 17, 20
+        // Per-frame delays: 3, 4, 3, 3, 4, 3
+        assert_eq!(delays, vec![3, 4, 3, 3, 4, 3]);
+        // Total: 20 cs = 200 ms, exactly 6/30 seconds
+        let total: u16 = delays.iter().sum();
+        assert_eq!(total, 20);
+    }
+
+    #[test]
+    fn gif_30fps_long_sequence_maintains_accurate_total() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("30fps_long.gif");
+
+        let mut encoder = GifEncoder::new(&path, Quality::Low).unwrap();
+        encoder.set_framerate(30.0).unwrap();
+        encoder.init(2, 2).unwrap();
+
+        let rgb = [128u8; 2 * 2 * 3];
+        let n = 90;
+        for _ in 0..n {
+            encoder.encode_frame(&rgb, 0).unwrap();
+        }
+        Box::new(encoder).finalize().unwrap();
+
+        let delays = decode_gif_delays(&path);
+        assert_eq!(delays.len(), n);
+        let total: u16 = delays.iter().sum();
+        // 90 frames at 30 fps = 3.0 s = 300 cs
+        assert_eq!(total, 300);
+    }
+
+    #[test]
+    fn gif_without_set_framerate_uses_default_uniform_delay() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("default.gif");
+
+        let mut encoder = GifEncoder::new(&path, Quality::Low).unwrap();
+        // No set_framerate call — uses default frame_delay of 3
+        encoder.init(2, 2).unwrap();
+
+        let rgb = [128u8; 2 * 2 * 3];
+        for _ in 0..3 {
+            encoder.encode_frame(&rgb, 0).unwrap();
+        }
+        Box::new(encoder).finalize().unwrap();
+
+        let delays = decode_gif_delays(&path);
+        assert_eq!(delays, vec![3, 3, 3]);
+    }
+
+    #[test]
+    fn gif_decoded_pixels_approximate_input() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("pixels.gif");
+
+        let mut encoder = GifEncoder::new(&path, Quality::High).unwrap();
+        encoder.set_framerate(10.0).unwrap();
+        encoder.init(2, 2).unwrap();
+
+        // Solid red frame
+        let rgb: Vec<u8> = [255, 0, 0].repeat(4);
+        encoder.encode_frame(&rgb, 0).unwrap();
+        Box::new(encoder).finalize().unwrap();
+
+        // Decode and verify pixels are approximately red
+        let file = std::fs::File::open(&path).unwrap();
+        let mut decoder = gif::DecodeOptions::new();
+        decoder.set_color_output(gif::ColorOutput::RGBA);
+        let mut reader = decoder.read_info(file).unwrap();
+        let frame = reader.read_next_frame().unwrap().unwrap();
+        assert_eq!(frame.buffer.len(), 2 * 2 * 4);
+        for pixel in frame.buffer.as_chunks::<4>().0 {
+            // R channel should be high, G and B low after quantization
+            assert!(pixel[0] > 200, "red channel too low: {}", pixel[0]);
+            assert!(pixel[1] < 55, "green channel too high: {}", pixel[1]);
+            assert!(pixel[2] < 55, "blue channel too high: {}", pixel[2]);
+        }
     }
 }

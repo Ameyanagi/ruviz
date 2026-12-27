@@ -795,11 +795,7 @@ impl Plot {
     where
         D: NumericData2D + ?Sized,
     {
-        // Grid lines behind heatmap cells are never visible, so a heatmap always
-        // turns the grid off for the plot it joins.
-        self.layout.grid_style.visible = false;
-
-        let (flat, rows, cols) = match collect_numeric_data_2d(data) {
+        let (flat, _, cols) = match collect_numeric_data_2d(data) {
             Ok(values) => values,
             Err(err) => {
                 self.set_pending_ingestion_error(err);
@@ -814,6 +810,17 @@ impl Plot {
         } else {
             flat.chunks(cols).map(<[f64]>::to_vec).collect()
         };
+        self.heatmap_rows(values, config)
+    }
+
+    pub(super) fn heatmap_rows(
+        mut self,
+        values: Vec<Vec<f64>>,
+        config: crate::plots::HeatmapConfig,
+    ) -> PlotBuilder<crate::plots::HeatmapConfig> {
+        self.layout.grid_style.visible = false;
+        let rows = values.len();
+        let cols = values.first().map_or(0, Vec::len);
         // `point_count()` (used by `auto_optimize`) reads the axis vectors, so
         // they carry the grid dimensions even though `finalize()` only needs `z`.
         let x = (0..cols).map(|i| i as f64).collect();
@@ -1967,12 +1974,7 @@ impl PlotBuilder<crate::plots::heatmap::HeatmapConfig> {
             PlotInput::Grid2D { z, .. } => z,
             _ => Vec::new(),
         };
-        let n_rows = rows.len();
-        let n_cols = rows.first().map_or(0, Vec::len);
-        let flat: Vec<f64> = rows.into_iter().flatten().collect();
-
-        let data = match crate::plots::heatmap::process_heatmap_flat(&flat, n_rows, n_cols, config)
-        {
+        let data = match crate::plots::heatmap::process_heatmap_rows(rows.into(), config) {
             Ok(data) => Arc::new(data),
             Err(message) => {
                 // Chaining continues on invalid data; the error surfaces from

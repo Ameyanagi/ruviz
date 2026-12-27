@@ -869,7 +869,7 @@ fn compute_render_tick_probe_points(plot: &Plot) -> ((u32, u32), (u32, u32)) {
 
 fn compute_layout_without_tick_measurements(plot: &Plot) -> ResolvedLayout {
     // Mirror render(): it draws with the margined effective bounds.
-    let (x_min, x_max, y_min, y_max) = plot
+    let (_, _, y_min, y_max) = plot
         .effective_data_bounds()
         .expect("data bounds should be available");
     let content = plot.create_plot_content(y_min, y_max);
@@ -934,17 +934,9 @@ fn extract_typst_group_boxes(svg: &str) -> Vec<(f32, f32, f32, f32)> {
 fn test_get_theme_method() {
     use crate::render::Theme;
 
-    let plot = Plot::new();
-    let theme = plot.get_theme();
-
-    // Should return a valid theme (can't compare directly since Theme doesn't implement PartialEq)
-    // Just ensure the method works without panicking
-
-    // Test with custom theme - just ensure get/set works
     let custom_theme = Theme::dark();
-    let plot = Plot::new().theme(custom_theme);
-    let _retrieved_theme = plot.get_theme();
-    // Test passes if no panic occurs
+    let plot = Plot::new().theme(custom_theme.clone());
+    assert_eq!(plot.get_theme().background, custom_theme.background);
 }
 
 #[test]
@@ -7795,7 +7787,7 @@ fn violin_ink_bounds(image: &Image, area: &tiny_skia::Rect) -> (u32, u32, u32, u
     let mut bounds = (u32::MAX, 0, u32::MAX, 0);
     for y in top..bottom {
         for x in left..right {
-            let [r, g, b, _] = image_pixel_rgba(image, x, y);
+            let [r, _, b, _] = image_pixel_rgba(image, x, y);
             // The default violin fill is a blue tint; grey grid lines and the
             // near-black outline are excluded by requiring a blue cast.
             if i32::from(b) - i32::from(r) > 30 && b > 120 {

@@ -988,9 +988,9 @@ impl AnnotationRenderer {
         &self,
         annotation: &Annotation,
         state: &InteractionState,
-        pixel_data: &mut [u8],
-        width: u32,
-        height: u32,
+        _pixel_data: &mut [u8],
+        _width: u32,
+        _height: u32,
     ) -> Result<()> {
         match annotation {
             Annotation::Text {

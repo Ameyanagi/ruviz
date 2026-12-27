@@ -181,7 +181,7 @@ impl InteractionState {
 
     /// End brush selection and finalize point selection
     pub fn end_brush(&mut self) {
-        if let Some(region) = self.brushed_region.take() {
+        if self.brushed_region.take().is_some() {
             // In real implementation, this would select points within the region
             // For now, we'll simulate selecting some points
             for i in 0..10 {
@@ -256,7 +256,7 @@ impl InteractionState {
     }
 
     /// Update animation state
-    pub fn update_animation(&mut self, dt: Duration) -> bool {
+    pub fn update_animation(&mut self, _dt: Duration) -> bool {
         match &self.animation_state {
             AnimationState::Idle => false,
 

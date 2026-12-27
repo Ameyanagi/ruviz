@@ -1714,7 +1714,7 @@ impl Plot {
     fn backend_resolution_for_series(
         &self,
         operation: BackendOperation,
-        series_list: &[PlotSeries],
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] series_list: &[PlotSeries],
     ) -> BackendResolution {
         let Some(requested_backend) = self.render.backend else {
             return BackendResolution::new(None, BackendType::Skia, None);
