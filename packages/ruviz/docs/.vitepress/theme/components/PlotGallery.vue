@@ -40,11 +40,16 @@ async function mountExample(example: PlotExample): Promise<void> {
     return;
   }
 
+  const registerCleanup = (cleanup: () => void) => {
+    if (canvases.get(example.slug) === canvas) cleanups.set(example.slug, cleanup);
+    else cleanup();
+  };
+
   try {
     if (example.mount) {
       const cleanup = await example.mount(canvas);
       if (typeof cleanup === "function") {
-        cleanups.set(example.slug, cleanup);
+        registerCleanup(cleanup);
       }
       return;
     }
@@ -54,7 +59,7 @@ async function mountExample(example: PlotExample): Promise<void> {
     }
 
     const session = await example.createPlot().mount(canvas, { autoResize: true });
-    cleanups.set(example.slug, () => session.destroy());
+    registerCleanup(() => session.dispose());
   } catch (error) {
     failures.value = {
       ...failures.value,
@@ -70,6 +75,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  canvases.clear();
   for (const cleanup of cleanups.values()) {
     cleanup();
   }

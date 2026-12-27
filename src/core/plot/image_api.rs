@@ -67,20 +67,29 @@ impl Plot {
     where
         F: FnMut(f64, f64) -> f64,
     {
-        let flat = match sample_field(width, height, extent, function) {
-            Ok(flat) => flat,
+        let values = sample_field(width, height, extent, function).and_then(|(_, mut samples)| {
+            let mut values = Vec::new();
+            values
+                .try_reserve_exact(height as usize)
+                .map_err(|_| PlottingError::OutOfMemory)?;
+            for _ in 0..height {
+                let mut row = Vec::new();
+                row.try_reserve_exact(width as usize)
+                    .map_err(|_| PlottingError::OutOfMemory)?;
+                row.extend(samples.by_ref().take(width as usize));
+                values.push(row);
+            }
+            Ok(values)
+        });
+        let rows = match values {
+            Ok(rows) => rows,
             Err(error) => {
                 self.set_pending_ingestion_error(error);
                 Vec::new()
             }
         };
-        let values: Vec<Vec<f64>> = if width == 0 {
-            Vec::new()
-        } else {
-            flat.chunks(width as usize).map(<[f64]>::to_vec).collect()
-        };
-        self.heatmap_with(
-            &values,
+        self.heatmap_rows(
+            rows,
             crate::plots::HeatmapConfig::new()
                 .extent(extent.0, extent.1, extent.2, extent.3)
                 .origin(crate::plots::HeatmapOrigin::Lower),
@@ -106,6 +115,14 @@ impl Plot {
         let colors = match sample_field(width, height, extent, |x, y| {
             let color = function(x, y);
             [color.r, color.g, color.b, color.a]
+        })
+        .and_then(|(count, samples)| {
+            let mut colors = Vec::new();
+            colors
+                .try_reserve_exact(count)
+                .map_err(|_| PlottingError::OutOfMemory)?;
+            colors.extend(samples);
+            Ok(colors)
         }) {
             Ok(colors) => colors,
             Err(error) => {
@@ -130,7 +147,7 @@ fn sample_field<T, F>(
     height: u32,
     (xmin, xmax, ymin, ymax): (f64, f64, f64, f64),
     mut function: F,
-) -> Result<Vec<T>>
+) -> Result<(usize, impl Iterator<Item = T>)>
 where
     F: FnMut(f64, f64) -> T,
 {
@@ -154,18 +171,15 @@ where
     let count = (width as usize)
         .checked_mul(height as usize)
         .ok_or(PlottingError::OutOfMemory)?;
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(count)
-        .map_err(|_| PlottingError::OutOfMemory)?;
-    for row in 0..height {
+    std::alloc::Layout::array::<T>(count).map_err(|_| PlottingError::OutOfMemory)?;
+    let centers = (0..height).flat_map(move |row| {
         let y = ymin + dy * ((f64::from(row) + 0.5) / f64::from(height));
-        for col in 0..width {
+        (0..width).map(move |col| {
             let x = xmin + dx * ((f64::from(col) + 0.5) / f64::from(width));
-            values.push(function(x, y));
-        }
-    }
-    Ok(values)
+            (x, y)
+        })
+    });
+    Ok((count, centers.map(move |(x, y)| function(x, y))))
 }
 
 impl PlotBuilder<ImageConfig> {

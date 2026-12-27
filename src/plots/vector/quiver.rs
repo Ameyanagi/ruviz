@@ -443,13 +443,6 @@ fn compute_arrow_head(
     let head_len = arrow_len * config.headlength;
     let head_width = arrow_len * config.headwidth;
 
-    // Back angle
-    let back_angle = std::f64::consts::PI - angle;
-
-    // Two points at the back of the head
-    let left_angle = back_angle + 0.5;
-    let right_angle = back_angle - 0.5;
-
     let half_width = head_width / 2.0;
 
     [

@@ -2,12 +2,7 @@
 // too_many_arguments: Many rendering functions require multiple parameters for
 // flexibility. Consider config structs for future additions, but current API is ergonomic.
 #![allow(clippy::too_many_arguments)]
-// Allow unused code during development
-#![allow(dead_code)]
-#![allow(unused_variables)]
-#![allow(unused_imports)]
-#![allow(unused_mut)]
-#![allow(unreachable_code)]
+#![allow(dead_code, unused_imports)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 //! # Ruviz - High-Performance Rust Plotting Library
@@ -62,7 +57,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! ruviz = { version = "0.4.16", features = ["typst-math"] }
+//! ruviz = { version = "0.16", features = ["typst-math"] }
 //! ```
 //!
 //! Then opt into Typst text rendering per plot with `.typst(true)`:
@@ -99,7 +94,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! ruviz = { version = "0.4.16", default-features = false }
+//! ruviz = { version = "0.16", default-features = false }
 //!
 //! [features]
 //! default = []

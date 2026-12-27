@@ -632,7 +632,20 @@ pub struct Kde2dPlotData {
     pub density: Vec<Vec<f64>>,
 }
 
-/// Compute 2D KDE for density plot
+/// Compute a density plot, rejecting unequal input lengths before omitting
+/// pairs with a non-finite coordinate.
+pub fn try_compute_kde_2d_plot(
+    x: &[f64],
+    y: &[f64],
+    config: &Kde2dPlotConfig,
+) -> Result<Kde2dPlotData> {
+    crate::stats::kde::validate_kde_pair_lengths(x, y)?;
+    Ok(compute_kde_2d_plot(x, y, config))
+}
+
+/// Compute a density plot using only finite pairs at matching indices.
+/// Unpaired trailing values are ignored, as in [`kde_2d`]. To reject unequal
+/// lengths use [`try_compute_kde_2d_plot`].
 pub fn compute_kde_2d_plot(x: &[f64], y: &[f64], config: &Kde2dPlotConfig) -> Kde2dPlotData {
     let bandwidth = match (config.bandwidth_x, config.bandwidth_y) {
         (Some(bx), Some(by)) => Some((bx, by)),
@@ -651,6 +664,19 @@ pub fn compute_kde_2d_plot(x: &[f64], y: &[f64], config: &Kde2dPlotConfig) -> Kd
 mod tests {
     use super::*;
     use crate::plots::traits::PlotCompute;
+
+    #[test]
+    fn kde_2d_plot_respects_pairing() {
+        let config = Kde2dPlotConfig::new().grid_size(10);
+        let x = [0., 1., 1000.];
+        let y = [2., 3.];
+        assert!(try_compute_kde_2d_plot(&x, &y, &config).is_err());
+        let expected = try_compute_kde_2d_plot(&x[..2], &y, &config).unwrap();
+        let actual = compute_kde_2d_plot(&x, &y, &config);
+        assert_eq!(actual.x, expected.x);
+        assert_eq!(actual.y, expected.y);
+        assert_eq!(actual.density, expected.density);
+    }
 
     #[test]
     fn test_kde_basic() {

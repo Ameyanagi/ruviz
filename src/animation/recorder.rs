@@ -161,9 +161,9 @@ pub struct RecordConfig {
     pub framerate: u32,
     /// Encoding quality
     pub quality: Quality,
-    /// Show progress during recording
+    /// Report encoded frame counts to standard error.
     pub progress: bool,
-    /// Automatically update plot limits per frame
+    /// Fit each recorded frame to its data, overriding explicit axis limits.
     pub update_limits: bool,
     /// When true, render with figure size proportions (matplotlib style)
     pub preserve_figure: bool,
@@ -214,13 +214,14 @@ impl RecordConfig {
         self
     }
 
-    /// Enable progress reporting
+    /// Report the first encoded frame and each full second of video to stderr.
     pub fn with_progress(mut self) -> Self {
         self.progress = true;
         self
     }
 
-    /// Enable automatic limit updates per frame
+    /// Derive both axis limits from the data in each frame. This overrides
+    /// explicit `xlim` and `ylim` settings on the recording copy only.
     pub fn with_auto_limits(mut self) -> Self {
         self.update_limits = true;
         self
@@ -356,6 +357,21 @@ impl RecordConfig {
         }
     }
 
+    fn apply_limits(&self, plot: &mut Plot) {
+        if self.update_limits {
+            plot.clear_axis_limits();
+        }
+    }
+
+    fn record_frame(&self, stream: &mut VideoStream, rgb: &[u8], tick: &Tick) -> Result<()> {
+        stream.record_frame(rgb, tick)?;
+        let frames = stream.frame_count();
+        if self.progress && (frames == 1 || frames.is_multiple_of(u64::from(self.framerate))) {
+            eprintln!("Recorded {frames} frame(s)");
+        }
+        Ok(())
+    }
+
     /// Convert to VideoConfig
     fn to_video_config(&self) -> VideoConfig {
         let (width, height) = self.actual_dimensions();
@@ -409,7 +425,7 @@ impl RecordConfig {
     since = "0.1.0",
     note = "Use the record! macro instead: `record!(path, frames, |t| plot)`"
 )]
-pub fn record<P, I, F, R>(path: P, frames: I, mut frame_fn: F) -> Result<()>
+pub fn record<P, I, F, R>(path: P, frames: I, frame_fn: F) -> Result<()>
 where
     P: AsRef<Path>,
     I: IntoIterator,
@@ -467,9 +483,10 @@ where
 
     for item in frames {
         let tick = ticker.tick_immediate();
-        let plot: Plot = frame_fn(item, &tick).into();
+        let mut plot: Plot = frame_fn(item, &tick).into();
+        config.apply_limits(&mut plot);
         let frame_data = capture.capture_with_figure(&plot, figure_size)?;
-        stream.record_frame(frame_data, &tick)?;
+        config.record_frame(&mut stream, frame_data, &tick)?;
     }
 
     stream.save()
@@ -507,16 +524,15 @@ pub fn record_duration<P, F, R>(
     path: P,
     duration_secs: f64,
     framerate: u32,
-    mut frame_fn: F,
+    frame_fn: F,
 ) -> Result<()>
 where
     P: AsRef<Path>,
     F: FnMut(&Tick) -> R,
     R: Into<Plot>,
 {
-    let total_frames = (duration_secs * framerate as f64).ceil() as usize;
-
-    record(path, 0..total_frames, |_, tick| frame_fn(tick))
+    let config = RecordConfig::default().framerate(framerate);
+    record_duration_with_config(path, duration_secs, config, frame_fn)
 }
 
 /// Record an animation with duration and explicit config
@@ -632,9 +648,10 @@ where
         let tick = ticker.tick_immediate();
 
         // Render frame
-        let plot: Plot = frame_fn(&tick).into();
+        let mut plot: Plot = frame_fn(&tick).into();
+        config.apply_limits(&mut plot);
         let frame_data = capture.capture_with_figure(&plot, figure_size)?;
-        stream.record_frame(frame_data, &tick)?;
+        config.record_frame(&mut stream, frame_data, &tick)?;
 
         frame_count += 1;
 
@@ -689,7 +706,7 @@ where
     since = "0.1.0",
     note = "Use the record! macro instead: `record!(path, duration secs, |t| plot)`"
 )]
-pub fn record_simple<P, D, F, R>(path: P, frames: D, mut frame_fn: F) -> Result<()>
+pub fn record_simple<P, D, F, R>(path: P, frames: D, frame_fn: F) -> Result<()>
 where
     P: AsRef<Path>,
     D: IntoFrameCount,
@@ -734,24 +751,7 @@ where
     R: Into<Plot>,
 {
     let total_frames = frames.into_frame_count(config.framerate);
-
-    let video_config = config.to_video_config();
-    let mut stream = VideoStream::new(&path, video_config)?;
-    let (actual_width, actual_height) = config.actual_dimensions();
-    let mut capture = FrameCapture::new(actual_width, actual_height)?;
-    let mut ticker = TickGenerator::new(config.framerate as f64);
-
-    // Determine figure parameters for capture (includes pre-calculated DPI)
-    let figure_size = config.figure_params();
-
-    for _ in 0..total_frames {
-        let tick = ticker.tick_immediate();
-        let plot: Plot = frame_fn(&tick).into();
-        let frame_data = capture.capture_with_figure(&plot, figure_size)?;
-        stream.record_frame(frame_data, &tick)?;
-    }
-
-    stream.save()
+    record_with_config(path, 0..total_frames, config, |_, tick| frame_fn(tick))
 }
 
 // ============================================================================
@@ -818,17 +818,17 @@ pub fn record_plot_with_config<P: AsRef<Path>>(
     let mut capture = FrameCapture::new(width, height)?;
     let mut ticker = TickGenerator::new(config.framerate as f64);
 
+    let sized_plot = frame_plot_for_config(plot, &config);
     for frame in 0..frame_count {
         let time = frame as f64 * frame_duration;
         let tick = ticker.tick_immediate();
 
         // Render plot at this time (resolves reactive data)
-        let sized_plot = frame_plot_for_config(plot, &config);
         let image = sized_plot.render_at(time)?;
 
         // Convert the rendered RGBA image to the RGB format encoders accept.
         let rgb = capture.copy_rgba(image.width, image.height, &image.pixels)?;
-        stream.record_frame_sized(rgb, width, height, &tick)?;
+        config.record_frame(&mut stream, rgb, &tick)?;
     }
 
     stream.save()
@@ -837,10 +837,12 @@ pub fn record_plot_with_config<P: AsRef<Path>>(
 fn frame_plot_for_config(plot: &Plot, config: &RecordConfig) -> Plot {
     let (width, height) = (config.width, config.height);
 
+    let mut plot = plot.clone();
+    config.apply_limits(&mut plot);
     if let Some((figure_width, figure_height, dpi)) = config.figure_params() {
-        plot.clone().size(figure_width, figure_height).dpi(dpi)
+        plot.size(figure_width, figure_height).dpi(dpi)
     } else {
-        plot.clone().set_output_pixels(width, height)
+        plot.set_output_pixels(width, height)
     }
 }
 
@@ -945,6 +947,19 @@ mod tests {
         assert_eq!(config.framerate, 60);
         assert!(config.progress);
         assert!(config.update_limits);
+    }
+
+    #[test]
+    fn automatic_limits_fit_the_recorded_copy_only() {
+        let data: Plot = Plot::new().line(&[0., 1.], &[1., 0.]).into();
+        let fixed = data.clone().xlim(-20., 20.).ylim(-20., 20.);
+        let config = RecordConfig::new().dimensions(320, 240);
+        let pixels = |plot: &Plot, config: &RecordConfig| {
+            frame_plot_for_config(plot, config).render().unwrap().pixels
+        };
+        let expected = pixels(&data, &config);
+        assert!(pixels(&fixed, &config.clone().with_auto_limits()) == expected);
+        assert!(pixels(&fixed, &config) != expected);
     }
 
     #[test]

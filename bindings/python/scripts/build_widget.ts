@@ -21,6 +21,5 @@ async function runBun(args: string[], env: Record<string, string> = {}) {
   }
 }
 
-await runBun(["run", "--cwd", "packages/ruviz", "build:raw"]);
-await runBun(["run", "--cwd", "packages/ruviz", "build:js"]);
+await runBun(["run", "--cwd", "packages/ruviz", "build:raw"], { RUVIZ_WIDGET_ONLY: "1" });
 await runBun(["bindings/python/scripts/build_widget_bundle.ts"]);

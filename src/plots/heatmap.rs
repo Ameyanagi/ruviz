@@ -982,6 +982,13 @@ fn format_value(spec: &str, value: f64) -> String {
 
 /// Process a 2D array into HeatmapData
 pub fn process_heatmap(data: &[Vec<f64>], config: HeatmapConfig) -> Result<HeatmapData, String> {
+    process_heatmap_rows(data.into(), config)
+}
+
+pub(crate) fn process_heatmap_rows(
+    data: std::borrow::Cow<'_, [Vec<f64>]>,
+    config: HeatmapConfig,
+) -> Result<HeatmapData, String> {
     if data.is_empty() {
         return Err("Heatmap data is empty".to_string());
     }
@@ -1021,7 +1028,7 @@ pub fn process_heatmap(data: &[Vec<f64>], config: HeatmapConfig) -> Result<Heatm
     let mut positive_min = f64::INFINITY;
     let mut positive_max = f64::NEG_INFINITY;
 
-    for row in data {
+    for row in data.iter() {
         for &value in row {
             if value.is_finite() {
                 data_min = data_min.min(value);
@@ -1082,7 +1089,7 @@ pub fn process_heatmap(data: &[Vec<f64>], config: HeatmapConfig) -> Result<Heatm
     config.value_scale.validate_range(vmin, vmax)?;
 
     Ok(HeatmapData {
-        values: data.to_vec(),
+        values: data.into_owned(),
         n_rows,
         n_cols,
         data_min,
@@ -1102,7 +1109,7 @@ pub fn process_heatmap_flat(
     n_cols: usize,
     config: HeatmapConfig,
 ) -> Result<HeatmapData, String> {
-    if data.len() != n_rows * n_cols {
+    if n_rows.checked_mul(n_cols) != Some(data.len()) {
         return Err(format!(
             "Data length {} does not match dimensions {}x{}",
             data.len(),
@@ -1116,7 +1123,7 @@ pub fn process_heatmap_flat(
         .map(|r| data[r * n_cols..(r + 1) * n_cols].to_vec())
         .collect();
 
-    process_heatmap(&values, config)
+    process_heatmap_rows(values.into(), config)
 }
 
 // =============================================================================
@@ -1479,6 +1486,15 @@ mod tests {
             assert!((height - 30.0).abs() < 1e-4);
             assert!((reversed_height - 30.0).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn owned_heatmap_reuses_the_sampled_rows() {
+        let rows = vec![vec![1.0, 2.0], vec![3.0, 4.0]];
+        let row = rows[0].as_ptr();
+        let result = process_heatmap_rows(rows.into(), HeatmapConfig::default()).unwrap();
+        assert_eq!(result.values[0].as_ptr(), row);
+        assert_eq!(result.values[1], [3.0, 4.0]);
     }
 
     #[test]

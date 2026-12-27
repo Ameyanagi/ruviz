@@ -38,23 +38,43 @@ widget = plot.widget()
 When observable data changes, the widget receives a refreshed JSON-friendly
 snapshot from `plot.to_snapshot()`.
 
-When a plot has `size_px(width, height)` configured, the widget uses that as
-its display size inside the notebook. If the notebook column is narrower than
-the configured width, the widget shrinks proportionally while preserving the
-same aspect ratio as the PNG/export output. If no plot size is configured, the
-widget falls back to the plot's default PNG size (`640x480`) and still shrinks
-proportionally when the notebook column is narrower.
+The widget resolves its display size with the same precedence as PNG/SVG
+export:
+
+- Physical figure sizes configured with `plot.figure(size=(width_in, height_in))`
+  (serialized as `sizeIn`) take precedence over `size_px(width, height)` and are
+  mapped to notebook display pixels at the 100 DPI reference scale (so an
+  `8 x 3` inch figure displays at `800 x 300`, matching an 8:3 export). Raising
+  `dpi` increases exported PNG resolution without distorting the figure's
+  aspect ratio or notebook display proportions.
+- When only `size_px(width, height)` is configured, the widget uses those pixel
+  dimensions as its natural display size.
+- If `max_resolution(width, height)` caps a larger figure, the widget respects
+  that cap while preserving aspect ratio.
+- If no size is configured, the widget falls back to the default figure size
+  (`640x480`).
+
+In every case, if the notebook column is narrower than the resolved width, the
+widget shrinks proportionally to fit the column while preserving the figure's
+aspect ratio.
 
 Notebook widget controls:
 
 - `Mouse wheel`: zoom in/out under the cursor
 - `Left drag`: pan
 - `Right drag`: box zoom
-- `Bottom-right drag handle`: resize the widget display freely
-- `Shift` or `Ctrl` + drag handle: resize while preserving the current aspect ratio
-- `Right click`: open the export menu with `Save PNG` and `Save SVG`
+- `Actions` button (top-right, keyboard-focusable) or `Right click`: open the
+  plot menu with `Save PNG`, `Save SVG`, and `Reset view` (use `Arrow` keys to
+  navigate items, `Enter` or `Space` to activate, and `Escape` to close and
+  return focus)
+- `Bottom-right resize handle` (drag or keyboard-focusable): drag freely or
+  press `Arrow` keys to resize; hold `Shift` or `Ctrl` while dragging or
+  pressing arrow keys to preserve the current aspect ratio; press `0` or `Home`
+  on the handle to reset to the figure's natural size
 
-Observable updates stay live in the widget:
+Observable updates stay live in the widget and preserve your current pan/zoom
+view on data-only refreshes (structural plot changes such as new axis limits,
+scales, or series layouts reset the view):
 
 ```python
 y.replace(np.cos(x))

@@ -261,9 +261,14 @@ async function benchmarkRun(run) {
     const renderOnly = await measure(run.warmupIterations, run.measuredIterations, async () =>
       rawPlot.render_png_bytes(),
     );
-    const publicRender = await measure(run.warmupIterations, run.measuredIterations, async () =>
-      buildPlot(run, dataset).renderPng(),
-    );
+    const publicRender = await measure(run.warmupIterations, run.measuredIterations, async () => {
+      const plot = buildPlot(run, dataset);
+      try {
+        return await plot.renderPng();
+      } finally {
+        plot.dispose();
+      }
+    });
 
     return [
       {
@@ -301,6 +306,7 @@ async function benchmarkRun(run) {
     ];
   } finally {
     rawPlot.free();
+    builtPlot.dispose();
   }
 }
 

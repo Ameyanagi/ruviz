@@ -299,19 +299,27 @@ pub(crate) fn convert_rgba_alpha_mode(pixels: &mut [u8], from: AlphaMode, to: Al
             }
         }
         (AlphaMode::Premultiplied, AlphaMode::Straight) => {
-            for pixel in pixels.as_chunks_mut::<4>().0 {
-                let alpha = u32::from(pixel[3]);
-                // A typical plot has an opaque background. Unpremultiplication
-                // is the identity for these pixels, so skip all three divides.
-                if alpha == 255 {
+            // Most plots have an opaque background. A bitwise reduction lets
+            // the compiler check many alpha bytes at once. Keep the scan local
+            // so mixed blocks are still hot when we convert their pixels.
+            for block in pixels.as_chunks_mut::<4>().0.chunks_mut(256) {
+                if block[0][3] == 255
+                    && block.iter().fold(255u8, |alpha, pixel| alpha & pixel[3]) == 255
+                {
                     continue;
                 }
-                if alpha == 0 {
-                    pixel[..3].fill(0);
-                    continue;
-                }
-                for channel in &mut pixel[..3] {
-                    *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                for pixel in block {
+                    let alpha = u32::from(pixel[3]);
+                    if alpha == 255 {
+                        continue;
+                    }
+                    if alpha == 0 {
+                        pixel[..3].fill(0);
+                        continue;
+                    }
+                    for channel in &mut pixel[..3] {
+                        *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                    }
                 }
             }
         }
@@ -353,6 +361,21 @@ mod tests {
                 5, 101, 249, 255, 128, 63, 0, 254, 0, 0, 0, 0, 255, 0, 5, 255
             ]
         );
+    }
+
+    #[test]
+    fn unpremultiplication_handles_mixed_blocks_and_partial_tails() {
+        let mut pixels = [23, 45, 67, 255].repeat(1_029);
+        let mut expected = pixels.clone();
+        for index in [256, 511, 639, 1_028] {
+            let offset = index * 4;
+            pixels[offset..offset + 4].copy_from_slice(&[64, 32, 16, 128]);
+            expected[offset..offset + 4].copy_from_slice(&[128, 64, 32, 128]);
+        }
+        pixels[4 * 767 + 3] = 0;
+        expected[4 * 767..4 * 768].fill(0);
+        let image = Image::from_premultiplied_rgba(1_029, 1, pixels);
+        assert_eq!(image.pixels, expected);
     }
 
     #[test]

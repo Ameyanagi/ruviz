@@ -15,7 +15,7 @@
     "ruviz": "workspace:*"
   },
   "devDependencies": {
-    "@playwright/test": "^1.55.0",
-    "vite": "^7.1.7"
+    "@playwright/test": "^1.66.1",
+    "vite": "^8.4.6"
   }
 }

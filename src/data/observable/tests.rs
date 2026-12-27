@@ -1526,7 +1526,13 @@ fn test_streaming_xy_concurrent_pair_writers_publish_ordered_aligned_metadata() 
     xy.subscribe_paired(move || {
         let snapshot = xy_for_callback.snapshot();
         assert_eq!(snapshot.x().len(), snapshot.y().len());
-        assert_eq!(xy_for_callback.x().version(), xy_for_callback.y().version());
+        assert_eq!(snapshot.sequence(), snapshot.x().len() as u64);
+        // A later push can commit between two independent version reads.
+        // Hold both lanes only while comparing their live versions.
+        {
+            let _lanes = xy_for_callback.read_view();
+            assert_eq!(xy_for_callback.x().version(), xy_for_callback.y().version());
+        }
         assert!(
             snapshot
                 .x()

@@ -3,6 +3,7 @@
 //! Provides 1D and 2D kernel density estimation using Gaussian kernels.
 //! Used by violin plots, KDE plots, and 2D density visualizations.
 
+use crate::core::{PlottingError, Result};
 use std::f64::consts::PI;
 
 /// Result of kernel density estimation
@@ -72,7 +73,39 @@ pub fn gaussian_kde(data: &[f64], bandwidth: Option<f64>) -> KdeResult {
     kde_1d(data, bandwidth, None)
 }
 
-/// Compute 2D kernel density estimation
+/// X grid, Y grid and row-major density values indexed by Y then X.
+pub type Kde2dResult = (Vec<f64>, Vec<f64>, Vec<Vec<f64>>);
+
+pub(crate) fn validate_kde_pair_lengths(x: &[f64], y: &[f64]) -> Result<()> {
+    if x.len() != y.len() {
+        return Err(PlottingError::DataLengthMismatch {
+            x_len: x.len(),
+            y_len: y.len(),
+            series_index: None,
+        });
+    }
+    Ok(())
+}
+
+/// Compute [`kde_2d`] with equal-length inputs, omitting non-finite pairs.
+///
+/// Returns [`PlottingError::DataLengthMismatch`] if the original lengths differ.
+pub fn try_kde_2d(
+    x: &[f64],
+    y: &[f64],
+    bandwidth: Option<(f64, f64)>,
+    grid_size: Option<usize>,
+) -> Result<Kde2dResult> {
+    validate_kde_pair_lengths(x, y)?;
+    Ok(kde_2d(x, y, bandwidth, grid_size))
+}
+
+/// Compute 2D kernel density estimation.
+///
+/// Pair coordinates by index up to the shorter input length, then omit pairs
+/// with either coordinate non-finite. Only retained pairs determine the grids,
+/// bandwidths and densities. No retained pairs yields three empty vectors.
+/// Use [`try_kde_2d`] to reject unequal input lengths.
 ///
 /// # Arguments
 /// * `x` - X coordinates of data points
@@ -87,9 +120,23 @@ pub fn kde_2d(
     y: &[f64],
     bandwidth: Option<(f64, f64)>,
     grid_size: Option<usize>,
-) -> (Vec<f64>, Vec<f64>, Vec<Vec<f64>>) {
+) -> Kde2dResult {
     let grid_size = grid_size.unwrap_or(50);
-    let n = x.len().min(y.len());
+    let paired = x.len().min(y.len());
+    let (x, y) = (&x[..paired], &y[..paired]);
+    let filtered: (Vec<f64>, Vec<f64>);
+    let (x, y) = if x.iter().chain(y).all(|v| v.is_finite()) {
+        (x, y)
+    } else {
+        filtered = x
+            .iter()
+            .copied()
+            .zip(y.iter().copied())
+            .filter(|(x, y)| x.is_finite() && y.is_finite())
+            .unzip();
+        (filtered.0.as_slice(), filtered.1.as_slice())
+    };
+    let n = x.len();
 
     if n == 0 {
         return (vec![], vec![], vec![]);
@@ -317,6 +364,41 @@ mod tests {
         assert_eq!(y_grid.len(), 10);
         assert_eq!(density.len(), 10);
         assert_eq!(density[0].len(), 10);
+    }
+
+    #[test]
+    fn kde_2d_uses_only_complete_finite_pairs() {
+        for bandwidth in [None, Some((0.2, 0.2))] {
+            let expected = kde_2d(&[0., 1.], &[2., 3.], bandwidth, Some(8));
+            assert_eq!(
+                kde_2d(&[0., 1., 1000.], &[2., 3.], bandwidth, Some(8)),
+                expected
+            );
+            assert_eq!(
+                kde_2d(&[0., 1.], &[2., 3., 1000.], bandwidth, Some(8)),
+                expected
+            );
+            let actual = try_kde_2d(
+                &[0., f64::NAN, 1000., 1.],
+                &[2., 1000., f64::INFINITY, 3.],
+                bandwidth,
+                Some(8),
+            )
+            .unwrap();
+            assert_eq!(actual, expected);
+        }
+        assert_eq!(
+            kde_2d(&[f64::NAN, 1.], &[1., f64::NEG_INFINITY], None, None),
+            (vec![], vec![], vec![])
+        );
+        assert!(matches!(
+            try_kde_2d(&[0., f64::NAN], &[1.], None, None),
+            Err(PlottingError::DataLengthMismatch {
+                x_len: 2,
+                y_len: 1,
+                ..
+            })
+        ));
     }
 
     #[test]
