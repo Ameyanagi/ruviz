@@ -1,8 +1,8 @@
-//! Test actual wgpu 29 API compatibility
+//! Test actual wgpu 31 API compatibility
 
 #[tokio::main]
 async fn main() {
-    println!("🧪 Testing wgpu 29 API...");
+    println!("🧪 Testing wgpu 31 API...");
 
     // Create instance
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -33,6 +33,7 @@ async fn main() {
                 required_limits: wgpu::Limits::default(),
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: wgpu::MemoryHints::default(),
+                default_queue: Default::default(),
                 trace: wgpu::Trace::Off,
             })
             .await

@@ -155,6 +155,10 @@ mod gpu_tests {
         };
         assert_eq!(buffer.map_read().await.unwrap(), payload);
         assert!(!buffer.is_mapped());
+        let updated = [8_u8, 5, 3, 2, 1, 1, 0, 0];
+        buffer.write(backend.device(), 0, &updated).unwrap();
+        assert_eq!(buffer.map_read().await.unwrap(), updated);
+        assert!(!buffer.is_mapped());
 
         {
             let mut manager = manager.lock().unwrap();
@@ -193,6 +197,9 @@ mod gpu_tests {
             .unwrap();
         let tracked_bytes = typed_pool.get_stats().total_allocated;
         assert!(tracked_bytes >= payload.len() as u64);
+        let readback = typed_pool.read_buffer::<u8>(&typed_buffer).unwrap();
+        assert_eq!(&readback[..payload.len()], &payload);
+        assert_eq!(typed_pool.get_stats().total_allocated, tracked_bytes);
         drop(typed_buffer);
         assert_eq!(typed_pool.get_stats().total_allocated, 0);
 

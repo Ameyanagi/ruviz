@@ -20,6 +20,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The GPU backend now uses wgpu 31. `GpuDevice::submit` returns
+  `Option<wgpu::SubmissionIndex>`. Browser WebGPU returns `None` even when
+  submission succeeds, so use an asynchronous callback to wait for completion.
 - Notebook plots respect physical figure dimensions and offer keyboard access
   to resizing, export and reset. The wheel contains a single embedded 2D widget.
 - Heatmap construction uses one owned grid. GIF encoding avoids allocating

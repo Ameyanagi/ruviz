@@ -250,6 +250,7 @@ impl GpuDevice {
                 required_limits: config.required_limits.clone(),
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: wgpu::MemoryHints::Performance,
+                default_queue: Default::default(),
                 trace: wgpu::Trace::Off,
             })
             .await
@@ -372,11 +373,12 @@ impl GpuDevice {
         self.device.create_bind_group(desc)
     }
 
-    /// Submit command buffer
+    /// Submit command buffers and return a waitable index when available.
+    /// WebGPU always returns `None`, even for successful submissions.
     pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(
         &self,
         command_buffers: I,
-    ) -> wgpu::SubmissionIndex {
+    ) -> Option<wgpu::SubmissionIndex> {
         self.queue.submit(command_buffers)
     }
 

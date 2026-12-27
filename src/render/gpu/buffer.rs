@@ -177,35 +177,41 @@ impl GpuBuffer {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });
-        let submission = self.queue.submit(std::iter::empty());
-        if let Err(error) = self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        }) {
-            self.mapped.store(false, Ordering::Release);
-            self.buffer.unmap();
+        let submission = match super::submit_commands(&self.queue, []) {
+            Ok(submission) => submission,
+            Err(error) => {
+                self.unmap();
+                return Err(error.into());
+            }
+        };
+        // WebGPU invokes the mapping callback on the event loop and cannot block.
+        if submission.is_some()
+            && let Err(error) = self.device.poll(wgpu::PollType::Wait {
+                submission_index: submission,
+                timeout: None,
+            })
+        {
+            self.unmap();
             return Err(PlottingError::BufferError(format!(
                 "Failed to poll mapped buffer: {error}"
             )));
         }
-        let Some(map_result) = receiver.receive().await else {
-            self.mapped.store(false, Ordering::Release);
-            self.buffer.unmap();
-            return Err(PlottingError::BufferError(
-                "Buffer mapping callback was dropped".to_string(),
-            ));
-        };
-        if let Err(error) = map_result {
-            self.mapped.store(false, Ordering::Release);
-            self.buffer.unmap();
-            return Err(PlottingError::BufferError(format!(
+        let bytes = match receiver.receive().await {
+            Some(Ok(())) => slice
+                .get_mapped_range()
+                .map(|view| view.to_vec())
+                .map_err(|error| {
+                    PlottingError::BufferError(format!("Failed to read mapped buffer: {error}"))
+                }),
+            Some(Err(error)) => Err(PlottingError::BufferError(format!(
                 "Failed to map buffer for reading: {error}"
-            )));
-        }
-
-        let bytes = slice.get_mapped_range().to_vec();
+            ))),
+            None => Err(PlottingError::BufferError(
+                "Buffer mapping callback was dropped".to_string(),
+            )),
+        };
         self.unmap();
-        Ok(bytes)
+        bytes
     }
 
     /// Unmap buffer

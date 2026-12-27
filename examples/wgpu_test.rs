@@ -30,6 +30,7 @@ async fn main() {
                 required_limits: wgpu::Limits::default(),
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: wgpu::MemoryHints::default(),
+                default_queue: Default::default(),
                 trace: wgpu::Trace::Off,
             })
             .await

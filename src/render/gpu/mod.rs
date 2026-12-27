@@ -23,6 +23,20 @@ pub enum GpuError {
 /// GPU operation result type
 pub type GpuResult<T> = Result<T, GpuError>;
 
+/// WebGPU does not expose submission indices. A missing index on a native
+/// queue means the submission failed, so do not read or present stale data.
+pub(crate) fn submit_commands(
+    queue: &wgpu::Queue,
+    commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+) -> GpuResult<Option<wgpu::SubmissionIndex>> {
+    let submission = queue.submit(commands);
+    #[cfg(not(target_arch = "wasm32"))]
+    if submission.is_none() {
+        return Err(GpuError::OperationFailed("GPU submission failed".into()));
+    }
+    Ok(submission)
+}
+
 pub mod buffer;
 pub mod compute;
 pub mod device;
@@ -391,6 +405,7 @@ impl GpuRenderPass {
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -413,6 +428,7 @@ impl GpuRenderPass {
                 format: wgpu::TextureFormat::Depth32Float,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
 
             let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());

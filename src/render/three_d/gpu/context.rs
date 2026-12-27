@@ -52,6 +52,7 @@ impl GpuContext3D {
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 force_fallback_adapter: false,
+                apply_limit_buckets: false,
                 compatible_surface,
             })
             .await
@@ -77,6 +78,7 @@ impl GpuContext3D {
                 required_limits,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: wgpu::MemoryHints::Performance,
+                default_queue: Default::default(),
                 trace: wgpu::Trace::Off,
             })
             .await
@@ -134,6 +136,10 @@ impl GpuContext3D {
 
     pub(crate) fn device(&self) -> &wgpu::Device {
         &self.device
+    }
+
+    pub(crate) fn present(&self, texture: wgpu::SurfaceTexture) {
+        self.queue.present(texture);
     }
 
     pub(crate) fn ensure_available(&self) -> Result<()> {
