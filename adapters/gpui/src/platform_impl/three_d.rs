@@ -567,17 +567,23 @@ impl RuvizPlot3D {
         };
         self.in_flight_render = None;
 
-        if completion.install && self.session.is_render_current(render_stamp) {
-            match result {
-                Ok(image) => {
-                    self.cached_frame = Some(CachedFrame3D {
-                        image,
-                        stamp: render_stamp,
-                        size_px,
-                    })
-                }
-                Err(error) => self.report_error(error, cx),
+        let displayed = self.cached_frame.as_ref().map(|frame| frame.stamp.view());
+        match result {
+            Ok(image)
+                if self
+                    .session
+                    .can_present_render_stamp(render_stamp, displayed) =>
+            {
+                self.cached_frame = Some(CachedFrame3D {
+                    image,
+                    stamp: render_stamp,
+                    size_px,
+                });
             }
+            Err(error) if completion.install && self.session.is_render_current(render_stamp) => {
+                self.report_error(error, cx)
+            }
+            _ => {}
         }
 
         if let Some(next) = completion.next {
@@ -1700,6 +1706,65 @@ mod tests {
                         .install
                 );
             });
+        });
+    }
+
+    #[test]
+    fn orbit_presents_intermediate_pixels_before_the_camera_settles() {
+        let cx = TestAppContext::single();
+        let session = scatter3d(&[0.0, 1.0], &[1.0, 0.0], &[2.0, 1.0])
+            .size_px(160, 120)
+            .interactive_session()
+            .unwrap();
+        let entity = cx.update(|cx| {
+            cx.new(move |cx| {
+                let options = RuvizPlot3DOptions {
+                    render_backend: BackgroundRenderBackend3D::Cpu,
+                    ..Default::default()
+                };
+                RuvizPlot3D::new(session, options, None, None, cx)
+            })
+        });
+        cx.update(|cx| {
+            entity.update(cx, |view, cx| {
+                let size_px = view.session.size_px();
+                view.session.orbit(10.0, 0.0).unwrap();
+                let job = view.session.background_render_job().unwrap();
+                let stamp = job.stamp();
+                let first = view
+                    .scheduler
+                    .request(RenderRequest3D { job, size_px })
+                    .unwrap();
+                let pixels = view.session.render().unwrap();
+                for _ in 0..3 {
+                    view.session.orbit(15.0, 2.0).unwrap();
+                    let job = view.session.background_render_job().unwrap();
+                    assert!(
+                        view.scheduler
+                            .request(RenderRequest3D { job, size_px })
+                            .is_none()
+                    );
+                }
+                view.finish_render(
+                    first.id(),
+                    stamp,
+                    size_px,
+                    Ok(render_image_from_ruviz(pixels.clone())),
+                    cx,
+                );
+                assert_eq!(view.export_image().unwrap().pixels, pixels.pixels);
+                assert!(!view.is_frame_current());
+                assert!(view.camera_input_ready());
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = entity.read(cx);
+            assert!(view.is_frame_current());
+            assert_eq!(
+                view.export_image().unwrap().pixels,
+                view.session.render().unwrap().pixels
+            );
         });
     }
 

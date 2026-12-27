@@ -311,6 +311,17 @@ impl<T: Send + 'static> RenderWorker<T> {
         })
     }
 
+    /// Let scheduling tests inspect requests synchronously without starting a renderer.
+    #[cfg(test)]
+    pub(crate) fn capture_requests() -> (Self, Receiver<T>) {
+        let (sender, receiver) = mpsc::channel();
+        let worker = Self {
+            sender: Some(sender),
+            handle: None,
+        };
+        (worker, receiver)
+    }
+
     pub(crate) fn send(&self, work: T) -> Result<(), SendError<T>> {
         match self.sender.as_ref() {
             Some(sender) => sender.send(work),
