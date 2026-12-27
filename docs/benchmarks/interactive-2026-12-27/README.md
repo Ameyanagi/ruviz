@@ -1,9 +1,56 @@
 # Interactive rendering measurements, 27 December 2026
 
-All runs used an Apple M4 on macOS. The follow-up separates the effect of
-the dependency changes from the rendering changes.
+## Short-stream fix
 
-## Per-commit measurements
+A 640 × 480 render has 307,200 pixels regardless of the number of points.
+The renderer now checks alpha in blocks of 256 pixels. Opaque blocks need
+no conversion. Mixed blocks keep the per-pixel rounding and transparency rules.
+
+The comparison uses the parent (`602c2e8`), the original rendering changes
+(`f8b544e`) and the fix (`b257ac9`). Timing cells give median / p95 in microseconds.
+The last column compares medians. Each workload includes 312 measured frames
+per revision and size on a shared Apple M4 running macOS with Rust 1.99.1.
+
+At 1,000 points the fixed revision beat both earlier revisions in all 24
+rounds on the original workload and 23 of 24 on the visible extension. Every
+larger case was faster in all 24 rounds. Compare revisions within a workload
+because other CPU activity varied between runs. These probes time incremental
+renders. When an append changes pixels near ticks or spines the renderer now
+falls back to a full redraw, which these timings exclude.
+
+### Original one-unit append
+
+![Render time after one append, by revision and size](fixed-latency.png)
+
+| Initial points | #220 parent | #221 before fix | #221 fixed | Fixed vs parent |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 226.6 / 322.4 | 245.9 / 414.5 | 129.8 / 299.8 | -42.7% |
+| 100,000 | 548.3 / 690.6 | 244.9 / 401.0 | 131.3 / 275.5 | -76.1% |
+| 1,000,000 | 3,843.9 / 4,940.3 | 258.6 / 329.7 | 139.8 / 219.0 | -96.4% |
+
+### Visible line extension
+
+One unit advances the line by less than a pixel at large sizes. Some appends
+can leave the raster unchanged. This second workload advances x by 1% of the
+initial point count and fixes the x limits at 0 and 1.2 times that count.
+This moves the line endpoint several pixels on every frame at all three sizes.
+
+| Initial points | #220 parent | #221 before fix | #221 fixed | Fixed vs parent |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 313.4 / 488.1 | 336.2 / 742.4 | 195.9 / 451.9 | -37.5% |
+| 100,000 | 806.8 / 1,092.7 | 333.8 / 723.0 | 180.3 / 357.6 | -77.7% |
+| 1,000,000 | 5,305.2 / 7,219.3 | 361.2 / 506.8 | 182.3 / 343.5 | -96.6% |
+
+[Original workload](original.csv) and [visible extensions](visible.csv) contain
+the frame timings in nanoseconds. The [reproduction script](reproduce.sh)
+builds each revision separately, runs all six orders four times, and reports
+both workloads. Run it from the repository root with the three commits available.
+
+```sh
+bash docs/benchmarks/interactive-2026-12-27/reproduce.sh
+```
+
+## Before the short-stream fix
 
 ![Median render times by revision and stream size](latency.png)
 
@@ -33,14 +80,8 @@ the dependency and rendering revisions were 354.4 vs 365.4 µs, 835.2 vs
 406.0 µs and 5,862.2 vs 378.6 µs, respectively.
 
 [Raw frame timings in nanoseconds](isolated.csv) preserve the order of all
-2,808 frames. To rebuild the [probe](probe.rs), generate the PNG comparisons
-and repeat the measurements, run the following from the repository root with
-all three commits available locally. The [script](reproduce.sh) uses a temporary
-directory and prints its path. Build and timing steps run separately.
-
-```sh
-bash docs/benchmarks/interactive-2026-12-27/reproduce.sh
-```
+2,808 frames in the earlier comparison. The [probe](probe.rs) also generates
+the image comparisons below.
 
 ## Initial run under load
 

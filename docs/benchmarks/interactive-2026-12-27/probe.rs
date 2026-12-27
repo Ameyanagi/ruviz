@@ -15,19 +15,24 @@ fn main() {
         capture();
         return;
     }
+    let visible = std::env::args().nth(1).as_deref() == Some("visible");
     for n in [1_000, 100_000, 1_000_000] {
         let stream = StreamingXY::new(n + 64);
         stream.push_many((0..n).map(|i| (i as f64, 0.4)));
+        // The original one-unit append is subpixel for large series.
+        // Use a second workload with the same visible step at every size.
+        let step = if visible { n / 100 } else { 1 };
+        let limit = if visible { n + 20 * step } else { n + 64 };
         let plot: Plot = Plot::new()
             .line_streaming(&stream)
-            .xlim(0., n as f64 + 64.)
+            .xlim(0., limit as f64)
             .ylim(0., 1.)
             .into();
         let session = plot.prepare_interactive();
         session.render_to_surface(target()).unwrap();
         let mut samples = [0; 13];
         for (i, elapsed) in samples.iter_mut().enumerate() {
-            stream.push((n + i + 1) as f64, 0.4);
+            stream.push((n + (i + 1) * step) as f64, 0.4);
             let start = Instant::now();
             let frame = session.render_to_surface(target()).unwrap();
             *elapsed = start.elapsed().as_nanos();
