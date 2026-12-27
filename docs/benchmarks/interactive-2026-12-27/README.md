@@ -1,11 +1,52 @@
 # Interactive rendering measurements, 27 December 2026
 
-These local measurements compare the v0.16.0 source (`dc206db`) with the combined
-changes across the stack. They include dependency updates, so they cannot isolate
-the effect of a single commit. The machine was an Apple M4 running macOS with
-Rust 1.100.1. Other builds were running during timing collection.
+All runs used an Apple M4 on macOS. The follow-up separates the effect of
+the dependency changes from the rendering changes.
 
-## Rendering after one append
+## Per-commit measurements
+
+![Median render times by revision and stream size](latency.png)
+
+| Initial points | v0.16.0 · `dc206db` | Dependencies · `602c2e8` | Rendering · `f8b544e` |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 226.4 / 291.8 | 226.1 / 326.3 | 245.5 / 394.9 |
+| 100,000 | 543.5 / 702.2 | 546.4 / 897.2 | 247.4 / 368.1 |
+| 1,000,000 | 3,646.0 / 4,511.4 | 3,659.6 / 4,751.6 | 250.0 / 315.2 |
+
+Each timing cell gives the median and 95th percentile in microseconds for the same
+640 × 480 append workload described below. The comparison uses the default
+features, Rust 1.99.1 and a separate release build directory per revision.
+Each build starts with its revision's lockfile. All six run orders repeat four
+times, yielding 312 timed frames per cell. Each process draws one warmup frame
+per size. The p95 uses linear interpolation between sorted samples.
+
+At 100,000 and one million points the rendering revision had a lower median
+than its immediate parent in all 24 rounds. At 1,000 points it took about
+19 µs longer overall and was slower in 23 of 24 rounds. The dependency
+revision alone changed all three medians by less than 1%. Its p95 values
+were higher, so the results do not establish equivalent tail latency.
+
+The chart and table use the quieter of two runs. The machine was shared.
+An [earlier run with concurrent CPU work](isolated-busy.csv) found the same
+direction for the rendering change at all three sizes. The median times for
+the dependency and rendering revisions were 354.4 vs 365.4 µs, 835.2 vs
+406.0 µs and 5,862.2 vs 378.6 µs, respectively.
+
+[Raw frame timings in nanoseconds](isolated.csv) preserve the order of all
+2,808 frames. To rebuild the [probe](probe.rs), generate the PNG comparisons
+and repeat the measurements, run the following from the repository root with
+all three commits available locally. The [script](reproduce.sh) uses a temporary
+directory and prints its path. Build and timing steps run separately.
+
+```sh
+bash docs/benchmarks/interactive-2026-12-27/reproduce.sh
+```
+
+## Initial run under load
+
+The first comparison used the v0.16.0 source (`dc206db`) and the combined stack.
+Other builds were running. These measurements include dependency changes.
+Keep the two runs separate because the builds and machine load differ.
 
 | Initial points | Baseline median | Updated median | Change in time |
 | ---: | ---: | ---: | ---: |
@@ -31,6 +72,23 @@ To repeat the workload, build in release mode with LTO and one codegen unit.
 [All 468 observations](append.csv) are sorted within each row. The columns
 record ranks within one run, so they do not preserve frame order.
 
+## Streaming image checks
+
+Each pair shows the base layer after the same append with #220 on the left
+and #221 on the right. The probe compares all 307,200 RGBA pixels against
+a fresh render for that revision.
+
+| Before | After |
+| --- | --- |
+| ![Red stream incorrectly covers the blue line](crossing-before.png) | ![Blue line stays above the red stream](crossing-after.png) |
+| ![Translucent background becomes brighter](alpha-before.png) | ![Translucent background keeps its color](alpha-after.png) |
+
+The crossing went from 1,887 differing pixels to zero. In the second example
+the corner changed from `(128, 199, 239, 128)` to the expected `(64, 100, 120, 128)`.
+The number of differing pixels fell from 303,290 to eight. Those eight pixels
+are at the stroke join and endpoint, so the incremental path still has a
+small rasterization difference.
+
 ## Allocations and frame delays
 
 | Probe | Baseline | Updated |
@@ -54,6 +112,14 @@ The texture update started at (104, 32) and measured 51 × 44 pixels, or 8,976
 bytes at four bytes per pixel. After skipping a completion, egui replaced the
 whole texture (921,600 bytes). These are pixel payloads. The test does not
 measure GPU transfer time or display frame rate.
+
+| Matching frame | Skipped frame |
+| --- | --- |
+| ![Moved tooltip with patch boundary marked in red](egui-patch.png) | ![Full replacement clears the old tooltip](egui-fallback.png) |
+
+These are composites from the test. The red outline was added outside the
+upload rectangle. All 419 changed pixels fell within it. Applying the patch to
+the old overlay reproduced the complete new overlay across all 230,400 pixels.
 
 Run the [egui regression test](../../../adapters/gui/ruviz-egui/src/two_d.rs)
 to check the patch and full replacement paths. Exact patch dimensions can vary
@@ -82,3 +148,20 @@ The slider's accessible value and visible label both read `4.26 s`. The live
 region announces play and pause transitions.
 
 ![Paused signal with the time slider focused at 4.26 seconds](playback.png)
+
+## Pointer input
+
+Chromium pressed at (250, 240) in a 640 × 480 notebook canvas. Under pointer
+capture the probe dispatched synthetic moves to (350, 240) and released there.
+The table counts `putImageData` calls through release, excluding pointer down.
+
+| Gesture | v0.16.0 | Updated widget |
+| --- | ---: | ---: |
+| One move to the endpoint | 2 | 2 |
+| 50 moves before the next animation frame | 51 | 2 |
+| 50 moves with immediate release | 51 | 2 |
+| Five batches of ten moves, one per animation frame | 51 | 6 |
+
+[All eight cases](widget-drag.csv) ended with the same canvas PNG as a single
+move within each build. The comparison measures canvas writes, excluding
+presentation latency and display refresh rate.
