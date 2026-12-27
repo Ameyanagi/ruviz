@@ -179,6 +179,21 @@ impl ComputeManager {
         Ok(())
     }
 
+    fn submit_and_wait(&self, encoder: CommandEncoder) -> Result<()> {
+        let submission = super::submit_commands(&self.queue, [encoder.finish()])?;
+        if submission.is_some() {
+            self.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: submission,
+                    timeout: None,
+                })
+                .map_err(|error| {
+                    PlottingError::CommandError(format!("GPU compute poll failed: {error}"))
+                })?;
+        }
+        Ok(())
+    }
+
     /// Dispatches coordinate transformation on GPU
     pub async fn transform_coordinates(
         &self,
@@ -236,13 +251,7 @@ impl ComputeManager {
             compute_pass.dispatch_workgroups(num_workgroups, 1, 1);
         }
 
-        let command_buffer = encoder.finish();
-        self.queue.submit([command_buffer]);
-
-        // Wait for completion with timeout to prevent hanging
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-
-        Ok(())
+        self.submit_and_wait(encoder)
     }
 
     /// Dispatches aggregation operation on GPU
@@ -302,13 +311,7 @@ impl ComputeManager {
             compute_pass.dispatch_workgroups(num_workgroups, 1, 1);
         }
 
-        let command_buffer = encoder.finish();
-        self.queue.submit([command_buffer]);
-
-        // Wait for completion
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-
-        Ok(())
+        self.submit_and_wait(encoder)
     }
 
     /// Execute coordinate transformation (synchronous wrapper for GpuRenderer)

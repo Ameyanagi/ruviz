@@ -1231,7 +1231,7 @@ impl GpuSurfaceSession3D {
         )?;
         presentation.surface_reconfigurations = self.pending_surface_reconfigurations;
         self.pending_surface_reconfigurations = 0;
-        surface_texture.present();
+        self.renderer.context().present(surface_texture);
         if reconfigure_after_present {
             surface.configure(self.renderer.context().device(), &self.configuration);
             presentation.surface_reconfigurations =

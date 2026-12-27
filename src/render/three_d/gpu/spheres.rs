@@ -28,11 +28,11 @@ impl SpherePipelines {
     pub(super) fn new(device: &wgpu::Device, library: &PipelineLibrary3D, samples: u32) -> Self {
         const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
-        let buffers = [wgpu::VertexBufferLayout {
+        let buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: 48,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &ATTRIBUTES,
-        }];
+        })];
         let layouts = [&library.camera_layout, &library.point_material_layout];
         let make = |label, depth_write| {
             create_pipeline(

@@ -147,7 +147,7 @@ impl SurfacePresenter3D {
         )?;
         update.surface_reconfigurations = self.pending_surface_reconfigurations;
         self.pending_surface_reconfigurations = 0;
-        surface_texture.present();
+        self.renderer.context().present(surface_texture);
         if acquired.reconfigure_after_present {
             self.surface
                 .configure(&self.renderer.context().device, &self.configuration);
@@ -276,7 +276,7 @@ pub(crate) fn select_surface_format(
         .copied()
         .find_map(|surface| {
             let view = surface.add_srgb_suffix();
-            view.is_srgb()
+            view.has_srgb_suffix()
                 .then_some(SurfaceFormatSelection3D { surface, view })
         })
         .ok_or_else(|| {
@@ -582,7 +582,7 @@ impl PresentationCompositor3D {
                 draw_calls = draw_calls.saturating_add(1);
             }
         }
-        context.queue.submit([encoder.finish()]);
+        crate::render::gpu::submit_commands(&context.queue, [encoder.finish()])?;
 
         Ok(PresentationUpdate3D {
             vertex_upload_bytes: background_bytes
@@ -795,6 +795,7 @@ impl TextAtlas {
             format: COLOR_FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -1248,11 +1249,11 @@ fn create_solid_pipeline(
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vs_main"),
-            buffers: &[wgpu::VertexBufferLayout {
+            buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: mem::size_of::<SolidVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &ATTRIBUTES,
-            }],
+            })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -1297,11 +1298,11 @@ fn create_texture_pipeline(
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vs_main"),
-            buffers: &[wgpu::VertexBufferLayout {
+            buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: mem::size_of::<TextureVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &ATTRIBUTES,
-            }],
+            })],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {

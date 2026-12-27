@@ -504,7 +504,8 @@ impl Wgpu3DRenderer {
                 },
             );
         }
-        let submission = self.context.queue.submit([encoder.finish()]);
+        let submission =
+            crate::render::gpu::submit_commands(&self.context.queue, [encoder.finish()])?;
         let layer = if readback {
             Some(readback_image(
                 &self.context.device,
@@ -522,7 +523,7 @@ impl Wgpu3DRenderer {
             self.context
                 .device
                 .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission),
+                    submission_index: submission,
                     timeout: None,
                 })
                 .map_err(|error| {
@@ -612,6 +613,7 @@ impl OffscreenAttachments3D {
                     wgpu::TextureUsages::empty()
                 },
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
         let (msaa_color, msaa_color_view) = if sample_count > 1 {
@@ -624,6 +626,7 @@ impl OffscreenAttachments3D {
                 format: COLOR_FORMAT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             (Some(texture), Some(view))
@@ -639,6 +642,7 @@ impl OffscreenAttachments3D {
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         let readback = readback_size.map(|size| {
@@ -677,7 +681,7 @@ impl OffscreenAttachments3D {
 fn readback_image(
     device: &wgpu::Device,
     buffer: &wgpu::Buffer,
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
     width: u32,
     height: u32,
     padded_bytes_per_row: u32,
@@ -689,7 +693,7 @@ fn readback_image(
     });
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: submission,
             timeout: None,
         })
         .map_err(|error| PlottingError::RenderError(format!("3d GPU poll failed: {error}")))?;
@@ -697,7 +701,6 @@ fn readback_image(
         .ok_or_else(|| PlottingError::RenderError("3d GPU readback channel closed".to_string()))?
         .map_err(|error| PlottingError::RenderError(format!("3d GPU readback failed: {error}")))?;
 
-    let mapped = slice.get_mapped_range();
     let row_bytes = width as usize * 4;
     let padded_row_bytes = padded_bytes_per_row as usize;
     let output_len =
@@ -707,6 +710,10 @@ fn readback_image(
                 requested: usize::MAX,
                 available: None,
             })?;
+    let mapped = slice.get_mapped_range().map_err(|error| {
+        buffer.unmap();
+        PlottingError::RenderError(format!("3d GPU mapped range failed: {error}"))
+    })?;
     let mut pixels = vec![0_u8; output_len];
     for row in 0..height as usize {
         let source_start = row * padded_row_bytes;

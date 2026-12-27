@@ -377,8 +377,14 @@ impl GpuMemoryPool {
         result
     }
 
-    /// Read data back from GPU buffer
+    /// Read data back synchronously on native GPUs. Browser WebGPU requires
+    /// an asynchronous mapping callback on the same event loop.
     pub fn read_buffer<T: Pod + Clone>(&self, buffer: &GpuBuffer) -> GpuResult<Vec<T>> {
+        if cfg!(target_arch = "wasm32") {
+            return Err(GpuError::OperationFailed(
+                "Synchronous GPU readback is unavailable on WebGPU".to_string(),
+            ));
+        }
         if !buffer.usage().contains(wgpu::BufferUsages::COPY_SRC) {
             return Err(GpuError::OperationFailed(
                 "Buffer was not created with COPY_SRC usage".to_string(),
@@ -417,7 +423,7 @@ impl GpuMemoryPool {
             buffer.size(),
         );
 
-        let submission = self.queue.submit(Some(encoder.finish()));
+        let submission = super::submit_commands(&self.queue, [encoder.finish()])?;
 
         // Map and read staging buffer
         let buffer_slice = staging_buffer.buffer().slice(..);
@@ -427,17 +433,21 @@ impl GpuMemoryPool {
         });
 
         // Wait for mapping to complete
-        let _ = self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        });
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: submission,
+                timeout: None,
+            })
+            .map_err(|error| GpuError::OperationFailed(format!("Buffer poll failed: {error}")))?;
 
         pollster::block_on(receiver.receive())
             .ok_or_else(|| GpuError::OperationFailed("Buffer mapping failed".to_string()))?
             .map_err(|e| GpuError::OperationFailed(format!("Buffer mapping error: {:?}", e)))?;
 
         // Copy data with alignment-safe method
-        let mapped_data = buffer_slice.get_mapped_range();
+        let mapped_data = buffer_slice
+            .get_mapped_range()
+            .map_err(|error| GpuError::OperationFailed(format!("Buffer read failed: {error}")))?;
         let byte_slice = &mapped_data[..element_count * element_size];
         let result_data = Self::cast_slice_safe::<T>(byte_slice, element_count);
 
