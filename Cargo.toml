@@ -82,7 +82,7 @@ palette = { version = "0.7", optional = true, default-features = false, features
 # Text rendering - unified on cosmic-text (pure Rust)
 unicode-script = "0.5"
 unicode-bidi = "0.3"
-cosmic-text = "0.16"  # Professional text layout, shaping, and font discovery
+cosmic-text = "0.19"  # Professional text layout, shaping, and font discovery
 swash = "0.2"  # Distinguish premultiplied color outlines from straight color bitmaps
 ttf-parser = "0.25"  # Validate registered font faces before mutating shared state
 unicode-linebreak = "0.1"
