@@ -73,7 +73,7 @@ tiny-skia-path = "0.12"
 
 # Math & geometry
 glam = { version = "0.34", optional = true }
-nalgebra = { version = "0.34", optional = true }
+nalgebra = { version = "0.35", optional = true }
 
 # Only the animation interpolator uses Srgba. Named colors and their
 # generated lookup tables are unnecessary for interpolating four channels.
