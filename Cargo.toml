@@ -95,7 +95,7 @@ typst-kit = { version = "0.15.1", default-features = false, features = ["scan-fo
 
 # Data structures (optional)
 ndarray = { version = "0.17", optional = true }
-polars = { version = "0.50", optional = true }
+polars = { version = "0.55", optional = true }
 
 # PNG output uses the encoder directly.
 png = "0.18"
