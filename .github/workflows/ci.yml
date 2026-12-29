@@ -466,7 +466,7 @@ jobs:
 
       - name: Upload visual outputs and diffs on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: visual-golden-failure-${{ github.run_id }}
           path: generated/tests/render/*.png
@@ -661,7 +661,7 @@ jobs:
 
       - name: Upload rendered output on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feature-matrix-failure-${{ matrix.suite.cache-key }}-${{ github.run_id }}
           path: generated/tests
@@ -711,7 +711,7 @@ jobs:
 
       - name: Upload required-adapter render
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: 3d-required-adapter-${{ github.run_id }}
           path: generated/tests/render/three_d_gpu_required_adapter.png
@@ -1334,7 +1334,7 @@ jobs:
 
       - name: Upload browser failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm-web-playwright-failure-${{ github.run_id }}
           path: |
@@ -1535,7 +1535,7 @@ jobs:
 
       - name: Upload gallery outputs and diff on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gallery-freshness-failure-${{ github.run_id }}
           path: |
@@ -1572,7 +1572,7 @@ jobs:
         run: tar -czf generated-preview-stage-examples.tar.gz generated/examples
 
       - name: Upload staged Rust preview
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-preview-stage-examples
           path: generated-preview-stage-examples.tar.gz
@@ -1651,7 +1651,7 @@ jobs:
         run: tar -czf generated-preview-stage-python-site.tar.gz generated/python/site
 
       - name: Upload staged Python preview
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-preview-stage-python-site
           path: generated-preview-stage-python-site.tar.gz
@@ -1713,7 +1713,7 @@ jobs:
         run: tar -czf generated-preview-stage-web-docs.tar.gz generated/web/docs
 
       - name: Upload staged web preview
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-preview-stage-web-docs
           path: generated-preview-stage-web-docs.tar.gz
@@ -1838,7 +1838,7 @@ jobs:
 
       - name: Upload examples preview
         if: steps.state.outputs.mode == 'package' && steps.manifest.outputs.changed == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-preview-examples
           path: generated-preview-examples.tar.gz
@@ -1847,7 +1847,7 @@ jobs:
 
       - name: Upload Python docs preview
         if: steps.state.outputs.mode == 'package' && steps.manifest.outputs.changed == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-preview-python-site
           path: generated-preview-python-site.tar.gz
@@ -1856,7 +1856,7 @@ jobs:
 
       - name: Upload web docs preview
         if: steps.state.outputs.mode == 'package' && steps.manifest.outputs.changed == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-preview-web-docs
           path: generated-preview-web-docs.tar.gz
@@ -1865,7 +1865,7 @@ jobs:
 
       - name: Upload manifest
         if: steps.state.outputs.mode == 'package' && steps.manifest.outputs.changed == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-manifest
           path: generated/manifest.json
